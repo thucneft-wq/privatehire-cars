@@ -10,6 +10,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { validateEmail } from "../validation/rules";
 import { validateLogin, LOGIN_MESSAGES, type LoginErrors } from "../validation/loginValidation";
 import { loginUser, SERVER_UNAVAILABLE_MESSAGE } from "../services/auth";
+import { useBooking } from "../context/BookingContext";
 import Icon from "../components/Icon";
 import { AuthField, AuthFrame, AuthNav, BrandLogo, ErrorBanner, NavLinkButton, PrimaryButton } from "../components/auth/AuthUi";
 
@@ -18,6 +19,7 @@ type Banner = { kind: "missing" | "auth" | "other"; title: string; text: string 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { clearBooking } = useBooking();
   const initialEmail = (location.state as { email?: string } | null)?.email || "";
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
@@ -28,7 +30,6 @@ export default function LoginPage() {
   const [banner, setBanner] = useState<Banner>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [quickNote, setQuickNote] = useState(false);
 
   function onEmailChange(e: ChangeEvent<HTMLInputElement>) {
     setEmail(e.target.value);
@@ -71,7 +72,10 @@ export default function LoginPage() {
     setSubmitting(true);
     const result = await loginUser(email, password);
     setSubmitting(false);
-    if (result.ok) navigate("/home", { replace: true });
+    if (result.ok) {
+      clearBooking();
+      navigate("/home", { replace: true });
+    }
     else if (result.reason === "locked") setBanner({ kind: "other", title: "Account temporarily locked", text: LOGIN_MESSAGES.locked(result.minutesLeft) });
     else if (result.reason === "unavailable") setBanner({ kind: "other", title: "Connection problem", text: SERVER_UNAVAILABLE_MESSAGE });
     // Đúng mật khẩu nhưng chưa xác nhận email (P0-18) → sang màn nhập mã, có nút gửi lại mã.
@@ -178,38 +182,13 @@ export default function LoginPage() {
             </PrimaryButton>
           </form>
 
-          <div className="flex items-center gap-3 pt-5 pb-3">
-            <span className="h-px flex-1 bg-[#e2e8f0]" />
-            <span className="text-[11px] font-medium tracking-[0.6px] text-[#64748b]">OR QUICK ACCESS</span>
-            <span className="h-px flex-1 bg-[#e2e8f0]" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              { icon: "fingerprint" as const, label: "Face / Touch ID" },
-              { icon: "key" as const, label: "Passkey" },
-            ].map((q) => (
-              <button
-                key={q.label}
-                type="button"
-                onClick={() => setQuickNote(true)}
-                className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#f1f5f9] text-[12.5px] font-medium text-[#334155] hover:bg-[#e2e8f0]"
-              >
-                <Icon name={q.icon} size={16} /> {q.label}
-              </button>
-            ))}
-          </div>
-          {quickNote && (
-            <p role="status" className="pt-2 text-center text-[11.5px] text-[#64748b]">
-              Quick access is not available in this prototype. Please log in with your email and password.
-            </p>
-          )}
         </section>
 
         <p className="flex items-center justify-center gap-1.5 text-[11.5px] text-[#475569]">
           <span className="text-[#0284c7]">
             <Icon name="shield" size={13} />
           </span>
-          256-bit SSL End-to-End Secure Mobility Network
+          PrivateHire Cars Customer Portal · Prototype Environment
         </p>
         <p className="text-center text-[14px] text-[#334155]">
           Don&apos;t have an account?{" "}

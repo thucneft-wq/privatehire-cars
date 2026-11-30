@@ -16,7 +16,7 @@ interface AppBarProps {
 export default function AppBar({ title, onBack, backLabel = "Back", onCancel, backTestId, cancelTestId }: AppBarProps) {
   const navigate = useNavigate();
   return (
-    <header className="sticky top-0 z-20 flex h-[60px] items-center gap-2 border-b border-[#eef2f7] bg-white/95 px-4 backdrop-blur-sm">
+    <header className="sticky top-0 z-20 flex h-[60px] items-center gap-1.5 border-b border-[#eef2f7] bg-white/95 px-3.5 backdrop-blur-sm">
       {onBack && (
         <button
           type="button"
@@ -28,9 +28,9 @@ export default function AppBar({ title, onBack, backLabel = "Back", onCancel, ba
           <Icon name="chevronLeft" size={22} />
         </button>
       )}
-      <img src={logo} alt="PrivateHire Cars" className="h-11 w-auto object-contain" />
-      <div className="ml-auto flex min-w-0 items-center gap-2.5">
-        <p className="truncate font-['Inter',sans-serif] text-[18px] font-bold text-[#0b2341]">{title}</p>
+      <img src={logo} alt="PrivateHire Cars" className="h-9 w-auto shrink-0 object-contain" />
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        <p className="whitespace-nowrap font-['Inter',sans-serif] text-[15px] font-bold text-[#0b2341]">{title}</p>
         {onCancel && (
           <button type="button" onClick={onCancel} data-testid={cancelTestId} className="shrink-0 cursor-pointer font-['Inter',sans-serif] text-[15px] font-semibold text-[#0b5cad] hover:underline">
             Cancel

@@ -11,20 +11,62 @@ import {
 } from "../src/validation/fleet.js";
 
 describe("Slice 1 pricing & validation", () => {
-  it("keeps 15% online discount by default and removes discount for staff channels", () => {
-    assert.deepEqual(quoteFare("Standard Car"), { basePence: 9500, discountPence: 1425, totalPence: 8075 });
-    assert.deepEqual(quoteFare("Seven-Seater"), { basePence: 13500, discountPence: 2025, totalPence: 11475 });
+  it("keeps 15% online discount by default and removes discount for staff channels (DISTANCE_V2 + FLAT_V1)", () => {
+    assert.deepEqual(quoteFare("Standard Car", { pricingModel: "DISTANCE_V2", distanceMiles: 10 }), {
+      pricingModel: "DISTANCE_V2",
+      distanceMiles: 10,
+      baseFarePence: 500,
+      distanceChargePence: 2000,
+      minimumFareAdjustmentPence: 0,
+      basePence: 2500,
+      discountPence: 375,
+      voucherCode: null,
+      voucherDiscountPence: 0,
+      totalPence: 2125,
+    });
+    assert.deepEqual(quoteFare("Seven-Seater", { pricingModel: "DISTANCE_V2", distanceMiles: 10 }), {
+      pricingModel: "DISTANCE_V2",
+      distanceMiles: 10,
+      baseFarePence: 800,
+      distanceChargePence: 3000,
+      minimumFareAdjustmentPence: 0,
+      basePence: 3800,
+      discountPence: 570,
+      voucherCode: null,
+      voucherDiscountPence: 0,
+      totalPence: 3230,
+    });
 
-    assert.deepEqual(quoteFare("Standard Car", { applyOnlineDiscount: false }), {
-      basePence: 9500,
+    assert.deepEqual(quoteFare("Standard Car", { applyOnlineDiscount: false, pricingModel: "DISTANCE_V2", distanceMiles: 10 }), {
+      pricingModel: "DISTANCE_V2",
+      distanceMiles: 10,
+      baseFarePence: 500,
+      distanceChargePence: 2000,
+      minimumFareAdjustmentPence: 0,
+      basePence: 2500,
       discountPence: 0,
-      totalPence: 9500,
+      voucherCode: null,
+      voucherDiscountPence: 0,
+      totalPence: 2500,
     });
-    assert.deepEqual(quoteFare("Seven-Seater", { applyOnlineDiscount: false }), {
-      basePence: 13500,
+    assert.deepEqual(quoteFare("Seven-Seater", { applyOnlineDiscount: false, pricingModel: "DISTANCE_V2", distanceMiles: 10 }), {
+      pricingModel: "DISTANCE_V2",
+      distanceMiles: 10,
+      baseFarePence: 800,
+      distanceChargePence: 3000,
+      minimumFareAdjustmentPence: 0,
+      basePence: 3800,
       discountPence: 0,
-      totalPence: 13500,
+      voucherCode: null,
+      voucherDiscountPence: 0,
+      totalPence: 3800,
     });
+
+    // Legacy FLAT_V1 regression coverage
+    assert.equal(quoteFare("Standard Car", { pricingModel: "FLAT_V1" })?.totalPence, 8075);
+    assert.equal(quoteFare("Seven-Seater", { pricingModel: "FLAT_V1" })?.totalPence, 11475);
+    assert.equal(quoteFare("Standard Car", { applyOnlineDiscount: false, pricingModel: "FLAT_V1" })?.totalPence, 9500);
+    assert.equal(quoteFare("Seven-Seater", { applyOnlineDiscount: false, pricingModel: "FLAT_V1" })?.totalPence, 13500);
   });
 
   it("validates vehicle fields, optional vehicleCategory defaulting to standard, and positive integer capacity", () => {
@@ -91,10 +133,10 @@ describe("Slice 1 pricing & validation", () => {
     assert.equal(bad.success, false);
   });
 
-  it("validates availability query date, time, and passenger capacity", () => {
+  it("validates availability query date, time, DST gaps, past times, and passenger capacity", () => {
     assert.equal(
       AvailabilityQuery.safeParse({
-        journeyDate: "2026-12-01",
+        journeyDate: "2027-12-01",
         journeyTime: "14:30",
         passengerCount: 4,
         vehicleSize: "standard",
@@ -103,15 +145,33 @@ describe("Slice 1 pricing & validation", () => {
     );
     assert.equal(
       AvailabilityQuery.safeParse({
-        journeyDate: "2026-02-30",
+        journeyDate: "2027-02-30",
         journeyTime: "14:30",
+        passengerCount: 2,
+      }).success,
+      false,
+    );
+    // Past date rejected (D12J-02)
+    assert.equal(
+      AvailabilityQuery.safeParse({
+        journeyDate: "2025-01-01",
+        journeyTime: "10:00",
+        passengerCount: 2,
+      }).success,
+      false,
+    );
+    // Nonexistent UK DST spring-forward local time rejected (D12J-02)
+    assert.equal(
+      AvailabilityQuery.safeParse({
+        journeyDate: "2027-03-28",
+        journeyTime: "01:30",
         passengerCount: 2,
       }).success,
       false,
     );
     assert.equal(
       AvailabilityQuery.safeParse({
-        journeyDate: "2026-12-01",
+        journeyDate: "2027-12-01",
         journeyTime: "14:30",
         passengerCount: 5,
         vehicleSize: "standard",

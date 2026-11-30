@@ -15,6 +15,10 @@ const DETAILS_STORAGE_KEY = "phc_booking_details";
 export interface JourneyDetailsState {
   pickupLocation: string;
   destination: string;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  destinationLat?: number | null;
+  destinationLng?: number | null;
   journeyDate: string; // YYYY-MM-DD
   journeyTime: string; // HH:mm
   passengerCount?: number;
@@ -30,6 +34,10 @@ export interface BookingContextValue {
   // SCRUM-16 Journey Details fields
   pickupLocation: string;
   destination: string;
+  pickupLat: number | null;
+  pickupLng: number | null;
+  destinationLat: number | null;
+  destinationLng: number | null;
   journeyDate: string;
   journeyTime: string;
   passengerCount: number;
@@ -64,10 +72,14 @@ function readStoredDetails(): JourneyDetailsState {
       return {
         pickupLocation: parsed.pickupLocation || "",
         destination: parsed.destination || "",
+        pickupLat: typeof parsed.pickupLat === "number" ? parsed.pickupLat : null,
+        pickupLng: typeof parsed.pickupLng === "number" ? parsed.pickupLng : null,
+        destinationLat: typeof parsed.destinationLat === "number" ? parsed.destinationLat : null,
+        destinationLng: typeof parsed.destinationLng === "number" ? parsed.destinationLng : null,
         journeyDate: parsed.journeyDate || "",
         journeyTime: parsed.journeyTime || "",
         passengerCount: typeof parsed.passengerCount === "number" ? parsed.passengerCount : 3,
-        vehicleSize: parsed.vehicleSize !== undefined ? parsed.vehicleSize : "seven-seater",
+        vehicleSize: parsed.vehicleSize !== undefined ? parsed.vehicleSize : null,
         availabilityResult: parsed.availabilityResult ?? null,
       };
     }
@@ -77,10 +89,14 @@ function readStoredDetails(): JourneyDetailsState {
   return {
     pickupLocation: "",
     destination: "",
+    pickupLat: null,
+    pickupLng: null,
+    destinationLat: null,
+    destinationLng: null,
     journeyDate: "",
     journeyTime: "",
     passengerCount: 3,
-    vehicleSize: "seven-seater",
+    vehicleSize: null,
     availabilityResult: null,
   };
 }
@@ -118,9 +134,16 @@ export function BookingProvider({ children }: { children: ReactNode }) {
           updated.passengerCount !== undefined ||
           updated.vehicleSize !== undefined);
 
+      const passengerChanged = updated.passengerCount !== undefined && updated.passengerCount !== prev.passengerCount;
       const next: JourneyDetailsState = {
         ...prev,
         ...updated,
+        vehicleSize:
+          updated.vehicleSize !== undefined
+            ? updated.vehicleSize
+            : passengerChanged
+              ? null
+              : prev.vehicleSize,
         availabilityResult: shouldInvalidateAvailability ? null : (updated.availabilityResult ?? prev.availabilityResult),
       };
       persistDetails(next);
@@ -163,7 +186,7 @@ export function BookingProvider({ children }: { children: ReactNode }) {
       journeyDate: "",
       journeyTime: "",
       passengerCount: 3,
-      vehicleSize: "seven-seater",
+      vehicleSize: null,
       availabilityResult: null,
     });
     try {
@@ -182,10 +205,14 @@ export function BookingProvider({ children }: { children: ReactNode }) {
         clearBooking,
         pickupLocation: details.pickupLocation,
         destination: details.destination,
+        pickupLat: details.pickupLat ?? null,
+        pickupLng: details.pickupLng ?? null,
+        destinationLat: details.destinationLat ?? null,
+        destinationLng: details.destinationLng ?? null,
         journeyDate: details.journeyDate,
         journeyTime: details.journeyTime,
         passengerCount: details.passengerCount ?? 3,
-        vehicleSize: details.vehicleSize ?? "seven-seater",
+        vehicleSize: details.vehicleSize ?? null,
         availabilityResult: details.availabilityResult ?? null,
         setPickupLocation,
         setDestination,

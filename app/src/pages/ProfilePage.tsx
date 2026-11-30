@@ -30,11 +30,11 @@ export default function ProfilePage() {
   const user = getCurrentUser();
   if (!user) return null; // RequireAuth đã chặn trước
 
-  const shortcuts: { title: string; text: string; icon: IconName }[] = [
-    { title: "Saved Locations", text: "Home, Heathrow T5", icon: "bookmark" },
+  const shortcuts: { title: string; text: string; icon: IconName; to?: string }[] = [
+    { title: "Saved Locations", text: "Prototype sample", icon: "bookmark" },
     { title: "Payment Methods", text: user.cardLast4 ? `Card ending in ${user.cardLast4}` : "No card saved", icon: "creditCard" },
-    { title: "Ride History", text: "14 completed trips", icon: "receipt" },
-    { title: "Chauffeur Prefs", text: "Quiet ride, 21°C", icon: "sliders" },
+    { title: "Ride History", text: "View your bookings", icon: "receipt", to: "/bookings" },
+    { title: "Chauffeur Prefs", text: "Prototype sample", icon: "sliders" },
   ];
 
   const account: { label: string; value: string; testId?: string }[] = [
@@ -60,8 +60,13 @@ export default function ProfilePage() {
             <button type="button" onClick={() => navigate("/home")} className="flex cursor-pointer items-center gap-1 text-[15px] font-medium text-[#0b2341]">
               <Icon name="chevronLeft" size={20} /> Back
             </button>
-            <button type="button" className="cursor-default text-[15px] font-semibold text-[#0b5cad]">
-              Edit
+            <button
+              type="button"
+              disabled
+              title="Profile editing is not enabled in this prototype"
+              className="cursor-not-allowed text-[14px] font-medium text-[#94a3b8]"
+            >
+              Edit (Demo)
             </button>
           </div>
           <h1 className="pt-2 text-[28px] leading-9 font-bold text-[#0b2341]">My Profile</h1>
@@ -91,13 +96,21 @@ export default function ProfilePage() {
           <h2 className="pt-6 pb-2.5 text-[13px] font-bold tracking-[1px] text-[#334155]">SHORTCUTS</h2>
           <div className="grid grid-cols-2 gap-3">
             {shortcuts.map((s) => (
-              <div key={s.title} className="flex flex-col items-start rounded-2xl bg-white p-4 shadow-[0px_1px_3px_rgba(15,23,42,0.06)]">
+              <button
+                key={s.title}
+                type="button"
+                onClick={() => s.to && navigate(s.to)}
+                disabled={!s.to}
+                className={`flex flex-col items-start rounded-2xl bg-white p-4 text-left shadow-[0px_1px_3px_rgba(15,23,42,0.06)] ${
+                  s.to ? "cursor-pointer hover:shadow-md" : "cursor-default"
+                }`}
+              >
                 <span className="flex size-10 items-center justify-center rounded-lg bg-[#e0edfd] text-[#0b5cad]">
                   <Icon name={s.icon} size={19} />
                 </span>
                 <p className="pt-3 text-[14px] leading-5 font-semibold text-[#0b2341]">{s.title}</p>
                 <p className="text-[12px] leading-4 text-[#475569]">{s.text}</p>
-              </div>
+              </button>
             ))}
           </div>
 

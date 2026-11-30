@@ -196,7 +196,7 @@ export function ForgotPasswordPage() {
         </form>
 
         <div className="mt-6 w-full">
-          <InfoBox icon="shield">Protected by 256-bit automated identity verification</InfoBox>
+          <InfoBox icon="shield">Simulated prototype verification — no real email or SMS is sent</InfoBox>
         </div>
         <p className="pt-7 text-[15px] text-[#334155]">
           Remember password?{" "}
@@ -524,7 +524,7 @@ export function ChangePasswordPage() {
           <BackToLogin label="Cancel / Back to Login" />
         </div>
         <p className="flex items-center gap-1.5 pt-4 text-[13px] text-[#64748b]">
-          <Icon name="shield" size={13} /> Protected by 256-bit encrypted security
+          <Icon name="shield" size={13} /> PrivateHire Cars Account Security (Prototype)
         </p>
       </main>
     </Screen>

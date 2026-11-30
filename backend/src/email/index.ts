@@ -5,6 +5,7 @@ import { config } from "../config.js";
 import { EmailJsProvider } from "./EmailJsProvider.js";
 import type { EmailMessage, EmailProvider } from "./EmailProvider.js";
 import { MockEmailProvider } from "./MockEmailProvider.js";
+import { SmtpEmailProvider } from "./SmtpEmailProvider.js";
 import { renderEmailHtml } from "./htmlTemplate.js";
 
 export const SEND_TIMEOUT_MS = 10_000;
@@ -12,7 +13,9 @@ export const SEND_TIMEOUT_MS = 10_000;
 const provider: EmailProvider =
   config.email.provider === "EMAILJS"
     ? new EmailJsProvider(config.email.emailjs, SEND_TIMEOUT_MS)
-    : new MockEmailProvider(config.email.mockFail);
+    : config.email.provider === "SMTP"
+      ? new SmtpEmailProvider(config.email.smtp, SEND_TIMEOUT_MS)
+      : new MockEmailProvider(config.email.mockFail);
 
 export const emailSettings = {
   provider: provider.name,
@@ -24,7 +27,11 @@ export const emailSettings = {
 export const deliveryAddressFor = (customerEmail: string) =>
   emailSettings.testMode && emailSettings.testRecipient ? emailSettings.testRecipient : customerEmail;
 
-const SECRETS = [config.email.emailjs.privateKey, config.email.emailjs.publicKey].filter((s) => s.length >= 4);
+const SECRETS = [
+  config.email.emailjs.privateKey,
+  config.email.emailjs.publicKey,
+  config.email.smtp.pass,
+].filter((s) => s.length >= 4);
 
 // Short, safe error text for the database / UI: never contains a key, max 500 chars.
 function describeError(err: unknown): string {

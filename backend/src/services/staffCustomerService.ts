@@ -1,8 +1,11 @@
-// Staff customer lookup and protected account/booking-history queries (SCRUM-106 Phase 1).
-import type { RowDataPacket } from "mysql2/promise";
+// Staff customer lookup, verified new-customer creation, and protected account/booking-history queries (SCRUM-106 / SCRUM-27).
+import { randomBytes } from "node:crypto";
+import bcrypt from "bcryptjs";
+import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { pool } from "../db.js";
 import { AppError, validationError } from "../errors.js";
 import { normalizeSearchPhone, validateSearchPhone } from "../validation/customerSearch.js";
+import { callerVerificationStore, getVerifiedNewCustomerEntry } from "./callerVerificationService.js";
 import { ensureBookingPaymentColumns } from "./checkoutService.js";
 
 export interface CustomerSearchCandidate {
@@ -29,7 +32,14 @@ export interface StaffCustomerBooking {
   destination: string;
   journeyDateTime: string;
   vehicleSize: string;
+  bookingChannel: "ONLINE" | "TELEPHONE" | "IN_PERSON";
+  paymentCollectionMode: "ONLINE" | "COUNTER_CASH" | "COUNTER_CARD" | "PAY_DRIVER";
   status: "SAVED" | "PAID";
+  journeyStatus: "CONFIRMED" | "CANCELLED" | "COMPLETED";
+  completedAt: string | null;
+  notificationMethod: "EMAIL" | "SMS" | null;
+  smsArrivalStatus: "SCHEDULED_SIMULATED" | "NOT_SELECTED" | null;
+  driverArrivalNotifiedAt: string | null;
 }
 
 interface CandidateRow extends RowDataPacket {
@@ -56,7 +66,14 @@ interface BookingRow extends RowDataPacket {
   destination: string;
   journey_datetime: Date;
   vehicle_size: string;
+  booking_channel: "ONLINE" | "TELEPHONE" | "IN_PERSON";
+  payment_collection_mode: "ONLINE" | "COUNTER_CASH" | "COUNTER_CARD" | "PAY_DRIVER";
   status: "SAVED" | "PAID";
+  journey_status: "CONFIRMED" | "CANCELLED" | "COMPLETED";
+  completed_at: Date | null;
+  notification_method: "EMAIL" | "SMS" | null;
+  sms_arrival_status: "SCHEDULED_SIMULATED" | "NOT_SELECTED" | null;
+  driver_arrival_notified_at: Date | null;
 }
 
 /**
@@ -115,11 +132,57 @@ export async function getVerifiedCustomerProfile(customerId: number): Promise<Ve
   };
 }
 
+export async function createVerifiedStaffCustomer(
+  staffId: number,
+  sessionIssuedAt: Date,
+  input: { fullName: string; email: string; homeAddress: string },
+): Promise<VerifiedCustomerProfile> {
+  const entry = await getVerifiedNewCustomerEntry(staffId, sessionIssuedAt);
+  const fullName = input.fullName.trim();
+  const email = input.email.trim().toLowerCase();
+  const homeAddress = input.homeAddress.trim();
+
+  const errs: Record<string, string> = {};
+  if (!fullName || !/^[A-Za-z\s'-]{2,100}$/.test(fullName)) {
+    errs.fullName = "Full name must be 2–100 letters, spaces, hyphens, or apostrophes.";
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(email) || email.length > 254) {
+    errs.email = "Enter a valid email address.";
+  }
+  if (!homeAddress || homeAddress.length < 5 || homeAddress.length > 255) {
+    errs.homeAddress = "Home address must be 5–255 characters.";
+  }
+  if (Object.keys(errs).length > 0) {
+    throw validationError(errs, Object.values(errs)[0]);
+  }
+
+  // Random unguessable password hash; email_verified_at stays NULL until customer activates/resets password.
+  const unusableHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
+  try {
+    const [res] = await pool.execute<ResultSetHeader>(
+      `INSERT INTO customers (full_name, email, home_address, phone, phone_normalized, card_last4, password_hash, email_verified_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)`,
+      [fullName, email, homeAddress, entry.phoneNormalized, entry.phoneNormalized, unusableHash],
+    );
+    await callerVerificationStore.grantVerification(staffId, res.insertId, sessionIssuedAt);
+    return getVerifiedCustomerProfile(res.insertId);
+  } catch (err) {
+    if ((err as { code?: string }).code === "ER_DUP_ENTRY") {
+      throw new AppError("CONFLICT", "An account with this email address already exists.", {
+        fields: { email: "An account with this email address already exists." },
+      });
+    }
+    throw err;
+  }
+}
+
 export async function listVerifiedCustomerBookings(customerId: number): Promise<StaffCustomerBooking[]> {
   // Older databases (production) get bookings.status/fare columns on first use.
   await ensureBookingPaymentColumns();
   const [rows] = await pool.execute<BookingRow[]>(
-    `SELECT id, booking_ref, service_name, pickup_location, destination, journey_datetime, vehicle_size, status
+    `SELECT id, booking_ref, service_name, pickup_location, destination, journey_datetime, vehicle_size,
+            booking_channel, payment_collection_mode, status, journey_status, completed_at,
+            notification_method, sms_arrival_status, driver_arrival_notified_at
      FROM bookings
      WHERE customer_id = ?
      ORDER BY journey_datetime DESC, id DESC`,
@@ -133,6 +196,13 @@ export async function listVerifiedCustomerBookings(customerId: number): Promise<
     destination: r.destination,
     journeyDateTime: r.journey_datetime.toISOString(),
     vehicleSize: r.vehicle_size,
+    bookingChannel: r.booking_channel ?? "ONLINE",
+    paymentCollectionMode: r.payment_collection_mode ?? "ONLINE",
     status: r.status,
+    journeyStatus: r.journey_status ?? "CONFIRMED",
+    completedAt: r.completed_at ? r.completed_at.toISOString() : null,
+    notificationMethod: r.notification_method ?? null,
+    smsArrivalStatus: r.sms_arrival_status ?? null,
+    driverArrivalNotifiedAt: r.driver_arrival_notified_at ? r.driver_arrival_notified_at.toISOString() : null,
   }));
 }

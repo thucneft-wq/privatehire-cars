@@ -10,6 +10,7 @@ import { CARD, Chip, splitPlace } from "../../components/checkout/CheckoutUi";
 import { getCurrentUser } from "../../services/auth";
 import { formatUkDateTime, ukZoneName } from "../../services/support";
 import { formatGbp } from "../../data/pricing";
+import { PAYMENT_METHOD_LABELS } from "../../validation/checkoutValidation";
 import { receiptNumber } from "./ReceiptPage";
 import { useCheckoutBooking } from "./useCheckoutBooking";
 
@@ -42,7 +43,13 @@ export default function ReceiptPrintPage() {
   }
 
   const { booking } = state;
-  if (booking.status !== "PAID") return <Navigate to={`/checkout/${booking.bookingRef}/price`} replace />;
+  if (booking.status !== "PAID") {
+    const target =
+      booking.bookingChannel === "IN_PERSON" || booking.paymentCollectionMode === "PAY_DRIVER"
+        ? `/bookings/${booking.bookingRef}`
+        : `/checkout/${booking.bookingRef}/price`;
+    return <Navigate to={target} replace />;
+  }
 
   const { fare } = booking;
   const name = user?.fullName ?? "Guest";
@@ -131,7 +138,10 @@ export default function ReceiptPrintPage() {
           <span className="text-[#64748b]">Date issued</span>
           <span className="text-right">{booking.paidAt ? formatUkDateTime(booking.paidAt) : "—"}</span>
           <span className="text-[#64748b]">Payment method</span>
-          <span className="text-right">Card (•••• {booking.cardLast4 ?? "????"})</span>
+          <span className="text-right">
+            {booking.paymentMethod ? PAYMENT_METHOD_LABELS[booking.paymentMethod] : "Card"}
+            {booking.cardLast4 ? ` (•••• ${booking.cardLast4})` : ""}
+          </span>
           <span className="text-[#64748b]">Transaction ID</span>
           <span className="text-right font-mono">{booking.paymentRef}</span>
         </section>
@@ -188,6 +198,13 @@ export default function ReceiptPrintPage() {
                 <td className="text-center">1</td>
                 <td className="text-right">-{formatGbp(fare.discountPence)}</td>
               </tr>
+              {(fare.voucherDiscountPence ?? 0) > 0 && (
+                <tr className="border-b border-[#f1f5f9] text-[#0284c7]">
+                  <td className="py-2">Loyalty voucher ({fare.voucherCode ?? "LOYAL10"} · 10%)</td>
+                  <td className="text-center">1</td>
+                  <td className="text-right">-{formatGbp(fare.voucherDiscountPence ?? 0)}</td>
+                </tr>
+              )}
               <tr className="border-b border-[#f1f5f9]">
                 <td className="py-2">Airport drop-off access fee</td>
                 <td className="text-center">1</td>
@@ -207,13 +224,34 @@ export default function ReceiptPrintPage() {
           </table>
           <div className="mt-3 flex items-center justify-between rounded-xl bg-[#0284c7] p-4 text-white">
             <div>
-              <p className="text-[13px] font-bold uppercase">Total amount paid</p>
-              <p className="text-[11px] opacity-90">Includes all applicable UK transport charges</p>
+              <p className="text-[13px] font-bold uppercase">Net amount paid</p>
+              <p className="text-[11px] opacity-90">
+                Original ({booking.paymentRef ?? "TXN"}): {formatGbp(booking.originalFarePence ?? fare.totalPence)}
+                {booking.paidAt ? ` · ${formatUkDateTime(booking.paidAt)}` : ""}
+              </p>
             </div>
             <p data-testid="print-total" className="text-right text-[22px] font-bold">
-              {formatGbp(fare.totalPence)} <span className="block text-[11px] font-medium">GBP (Settled)</span>
+              {formatGbp(booking.netPaidPence ?? fare.totalPence)} <span className="block text-[11px] font-medium">GBP (Settled)</span>
             </p>
           </div>
+          {booking.settlements && booking.settlements.length > 0 && (
+            <div className="mt-3 rounded-xl border border-[#e2e8f0] p-3 text-[11.5px] text-[#334155]">
+              <p className="font-bold text-[#0b2341] uppercase">Amendment Settlement History</p>
+              <ul className="mt-1.5 flex flex-col gap-1">
+                {booking.settlements.map((s) => (
+                  <li key={s.id} className="flex justify-between gap-2">
+                    <span>
+                      {s.settlementRef} · {s.txType === "ADDITIONAL_PAYMENT" ? "Additional Payment" : "Simulated Refund"} (
+                      {formatUkDateTime(s.createdAt)})
+                    </span>
+                    <span className="font-semibold">
+                      {s.txType === "ADDITIONAL_PAYMENT" ? `+${formatGbp(s.amountPence)}` : `-${formatGbp(s.amountPence)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
 
         <section className="rounded-xl border border-[#e2e8f0] p-3 text-[11.5px] leading-5 text-[#334155]">

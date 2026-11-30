@@ -54,19 +54,48 @@ CREATE TABLE bookings (
   service_name        VARCHAR(60)  NOT NULL,           -- e.g. 'Airport Transfer'
   pickup_location     VARCHAR(255) NOT NULL,
   destination         VARCHAR(255) NOT NULL,
+  pickup_lat          DECIMAL(9,6) NULL,
+  pickup_lng          DECIMAL(9,6) NULL,
+  destination_lat     DECIMAL(9,6) NULL,
+  destination_lng     DECIMAL(9,6) NULL,
+  estimated_distance_miles DECIMAL(6,2) NULL,
+  estimated_duration_minutes SMALLINT UNSIGNED NULL,
   journey_datetime    DATETIME     NOT NULL,
   passenger_count     TINYINT UNSIGNED NOT NULL,
   vehicle_size        VARCHAR(40)  NOT NULL,           -- e.g. 'Seven-Seater'
   status              ENUM('SAVED','PAID') NOT NULL DEFAULT 'SAVED',
   journey_status      ENUM('CONFIRMED','CANCELLED','COMPLETED') NOT NULL DEFAULT 'CONFIRMED',
+  booking_channel     ENUM('ONLINE','TELEPHONE','IN_PERSON') NOT NULL DEFAULT 'ONLINE',
+  staff_id            INT UNSIGNED NULL,
+  idempotency_key     VARCHAR(64)  NULL,
   assigned_vehicle_id INT UNSIGNED NULL,
   assigned_driver_id  INT UNSIGNED NULL,
-  fare_pence          INT UNSIGNED NULL,               -- total paid in pence, frozen at payment
+  hold_expires_at     DATETIME     NULL,               -- UTC expiry for unpaid SAVED holds (15 min TTL)
+  fare_pence          INT UNSIGNED NULL,               -- current confirmed fare in pence
+  pricing_model       ENUM('FLAT_V1','DISTANCE_V2') NOT NULL DEFAULT 'FLAT_V1',
+  pricing_snapshot_json TEXT NULL,
+  original_fare_pence INT UNSIGNED NULL,               -- original paid fare in pence before amendments
   discount_pence      INT UNSIGNED NULL,               -- online discount in pence, frozen at payment
+  voucher_code        VARCHAR(32)  NULL,               -- optional simulated loyalty voucher code (e.g. LOYAL10)
+  voucher_discount_pence INT UNSIGNED NULL,            -- simulated voucher discount in pence
+  payment_collection_mode ENUM('ONLINE','COUNTER_CASH','COUNTER_CARD','PAY_DRIVER') NOT NULL DEFAULT 'ONLINE',
   notify_phone        VARCHAR(30)  NULL,
+  notification_method ENUM('EMAIL','SMS') NULL,
+  notify_email        VARCHAR(254) NULL,
+  email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','PENDING') NULL,
+  email_confirmation_provider VARCHAR(20) NULL,
+  sms_arrival_status  ENUM('SCHEDULED_SIMULATED','NOT_SELECTED') NULL,
+  driver_arrival_notified_at DATETIME NULL,            -- UTC timestamp when staff triggered simulated driver arrival SMS
+  driver_arrival_sent_by_staff_id INT UNSIGNED NULL,   -- Staff member who triggered simulated driver arrival SMS
+  driver_arrival_read_at DATETIME NULL,                -- UTC timestamp when customer read the alert
+  payment_method      VARCHAR(30)  NULL,
+  payment_card_last4  CHAR(4)      NULL,
   payment_ref         VARCHAR(20)  NULL,               -- e.g. TXN-48213
   paid_at             DATETIME     NULL,               -- UTC
+  completed_at        DATETIME     NULL,               -- UTC timestamp when staff marked journey COMPLETED
+  completed_by_staff_id INT UNSIGNED NULL,             -- Staff member who recorded completion
   created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_bookings_customer_idempotency (customer_id, idempotency_key),
   FOREIGN KEY (customer_id) REFERENCES customers(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -100,13 +129,14 @@ CREATE TABLE enquiry_responses (
   body              TEXT         NOT NULL,
   intended_to       VARCHAR(254) NOT NULL,            -- the customer's real email
   delivered_to      VARCHAR(254) NULL,                -- actual recipient (differs in test mode)
-  provider          ENUM('EMAILJS','MOCK') NOT NULL,
+  provider          ENUM('EMAILJS','SMTP','MOCK') NOT NULL,
   test_mode         BOOLEAN      NOT NULL,
   send_status       ENUM('PENDING','SENT','FAILED') NOT NULL DEFAULT 'PENDING',
   attempt_count     TINYINT UNSIGNED NOT NULL DEFAULT 0,
   error_message     VARCHAR(500) NULL,
   created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   sent_at           DATETIME NULL,
+  customer_read_at  DATETIME NULL,
   FOREIGN KEY (enquiry_id) REFERENCES enquiries(id),
   FOREIGN KEY (staff_id)   REFERENCES staff(id),
   INDEX idx_responses_enquiry (enquiry_id, created_at)
@@ -139,6 +169,7 @@ CREATE TABLE caller_verifications (
   customer_id      INT UNSIGNED NULL,
   phone_normalized VARCHAR(30)  NOT NULL,
   session_iat_ms   BIGINT UNSIGNED NOT NULL,
+  session_token_id VARCHAR(64)  NOT NULL DEFAULT '',
   code_hash        CHAR(64)     NULL,
   expires_at       DATETIME     NULL,
   attempts         TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -174,4 +205,36 @@ CREATE TABLE drivers (
   licence_normalized VARCHAR(40)  NOT NULL UNIQUE,
   status             ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'INACTIVE',
   created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Customer overall journey reviews (SCRUM-29: one review per completed booking).
+CREATE TABLE IF NOT EXISTS journey_reviews (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  booking_id  INT UNSIGNED NOT NULL UNIQUE,
+  customer_id INT UNSIGNED NOT NULL,
+  rating      TINYINT UNSIGNED NOT NULL,
+  comment     VARCHAR(1000) NOT NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (booking_id)  REFERENCES bookings(id)  ON DELETE CASCADE,
+  FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Paid booking amendment settlements (DEC-02: additional simulated payments & simulated refunds).
+CREATE TABLE IF NOT EXISTS booking_settlements (
+  id                  INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  booking_id          INT UNSIGNED NOT NULL,
+  customer_id         INT UNSIGNED NOT NULL,
+  settlement_ref      VARCHAR(32)  NOT NULL UNIQUE,
+  idempotency_key     VARCHAR(64)  NOT NULL,
+  tx_type             ENUM('ADDITIONAL_PAYMENT','SIMULATED_REFUND') NOT NULL,
+  status              ENUM('SUCCEEDED','FAILED') NOT NULL,
+  amount_pence        INT UNSIGNED NOT NULL,
+  payment_method      VARCHAR(30)  NULL,
+  card_last4          CHAR(4)      NULL,
+  previous_fare_pence INT UNSIGNED NOT NULL,
+  revised_fare_pence  INT UNSIGNED NOT NULL,
+  created_at          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_booking_settlement_idempotency (booking_id, idempotency_key),
+  FOREIGN KEY (booking_id)  REFERENCES bookings(id)  ON DELETE CASCADE,
+  FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

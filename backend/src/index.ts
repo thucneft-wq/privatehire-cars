@@ -10,7 +10,7 @@ const server = createApp().listen(config.port, async () => {
   console.log(
     provider === "MOCK"
       ? `Email: MOCK provider — responses are saved but NO real email is sent (MOCK_EMAIL_FAIL=${config.email.mockFail}).`
-      : `Email: EmailJS (real email)${testMode ? ` — TEST MODE, every email goes to ${testRecipient}` : " — sending to real customer addresses"}.`,
+      : `Email: ${provider} (real email)${testMode ? ` — TEST MODE, every email goes to ${testRecipient}` : " — sending to real customer addresses"}.`,
   );
   if (!(await pingDatabase())) {
     console.warn(

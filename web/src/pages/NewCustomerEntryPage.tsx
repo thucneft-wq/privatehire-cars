@@ -1,7 +1,8 @@
-// Provisional New Customer Entry page for SCRUM-107 AC5.
+// New Customer Creation page for SCRUM-25 / SCRUM-27.
 // Protected by backend caller verification (GET /api/staff/customers/new/entry).
-// Does NOT submit/save a customer record, generate passwords, or alter email_verified_at.
-import { useEffect, useState } from "react";
+// Saves a verified-phone customer record via POST /api/staff/customers/new
+// with an unguessable password hash and email_verified_at = NULL, then hands off to /bookings/new.
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { customersApi } from "../api/customers";
@@ -11,17 +12,21 @@ import { Card } from "../components/ui/Card";
 import { TextField } from "../components/ui/Field";
 import { Icon } from "../components/ui/Icon";
 import { Spinner } from "../components/ui/Spinner";
+import { useToast } from "../components/ui/Toast";
 
 export default function NewCustomerEntryPage() {
   const navigate = useNavigate();
+  const showToast = useToast();
   const [checking, setChecking] = useState(true);
   const [blockedMessage, setBlockedMessage] = useState("");
   const [verifiedPhone, setVerifiedPhone] = useState("");
 
-  // Provisional entry fields (not persisted in SCRUM-25)
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [homeAddress, setHomeAddress] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let active = true;
@@ -47,6 +52,31 @@ export default function NewCustomerEntryPage() {
       active = false;
     };
   }, []);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setSubmitError("");
+    setFieldErrors({});
+    setSaving(true);
+    try {
+      const res = await customersApi.createVerifiedCustomer({
+        fullName: fullName.trim(),
+        email: email.trim(),
+        homeAddress: homeAddress.trim() || undefined,
+      });
+      showToast(`Customer ${res.customer.fullName} created`, "success");
+      navigate(`/bookings/new?customerId=${res.customer.id}`);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setSubmitError(err.message);
+        if (err.fields) setFieldErrors(err.fields);
+      } else {
+        setSubmitError("Could not create customer account.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (checking) {
     return (
@@ -80,21 +110,26 @@ export default function NewCustomerEntryPage() {
         <div>
           <h1 className="text-title font-bold text-ink">New Customer</h1>
           <p className="mt-1 text-body text-ink/70">
-            Begin new-customer account creation for a verified caller telephone number.
+            Create a customer account for the verified caller telephone number and continue to booking.
           </p>
         </div>
-        <span className="inline-flex items-center whitespace-nowrap rounded-full border border-muted bg-muted px-2.5 py-0.5 text-helper font-semibold text-ink">
-          Provisional UI (SCRUM-107 AC5)
+        <span className="inline-flex items-center whitespace-nowrap rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-helper font-semibold text-success">
+          Caller Phone Verified
         </span>
       </header>
 
-      <Alert variant="info" title="No customer account has been saved yet">
-        This is the verified account-creation entry screen for SCRUM-25. Full customer registration and saving records
-        are outside SCRUM-25 scope.
+      <Alert variant="info" title="Staff-assisted customer registration">
+        This customer account will be saved with the verified telephone number. Email verification remains pending until
+        the customer verifies their email in the Customer App.
       </Alert>
 
-      <Card title="New Customer Details (Provisional)">
-        <div className="flex flex-col gap-4">
+      <Card title="New Customer Details">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {submitError && (
+            <Alert variant="error" title="Could not save customer">
+              {submitError}
+            </Alert>
+          )}
           <TextField
             label="Verified telephone number"
             name="verifiedPhone"
@@ -109,6 +144,8 @@ export default function NewCustomerEntryPage() {
             placeholder="e.g. Jordan Taylor"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
+            error={fieldErrors.fullName}
+            required
           />
           <TextField
             label="Email Address"
@@ -117,22 +154,29 @@ export default function NewCustomerEntryPage() {
             placeholder="e.g. jordan.taylor@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            error={fieldErrors.email}
+            required
           />
           <TextField
-            label="Home Address (Optional — Provisional)"
+            label="Home Address"
             name="homeAddress"
-            placeholder="Optional address"
+            placeholder="e.g. 14 High Street, London"
             value={homeAddress}
             onChange={(e) => setHomeAddress(e.target.value)}
+            error={fieldErrors.homeAddress}
+            required
           />
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Button variant="secondary" onClick={() => navigate("/customers")}>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <Button type="button" variant="secondary" onClick={() => navigate("/customers")} disabled={saving}>
               <Icon name="arrowLeft" size={18} />
               Back to Customer Lookup
             </Button>
+            <Button type="submit" loading={saving}>
+              Save Customer &amp; Continue to Booking
+            </Button>
           </div>
-        </div>
+        </form>
       </Card>
     </div>
   );

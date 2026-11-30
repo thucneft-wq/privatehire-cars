@@ -10,6 +10,7 @@ import { CARD, CheckoutHeader, Chip, Stepper, initials, splitPlace } from "../..
 import { getCurrentUser } from "../../services/auth";
 import { formatUkDateTime, ukZoneName } from "../../services/support";
 import { formatGbp } from "../../data/pricing";
+import { PAYMENT_METHOD_LABELS } from "../../validation/checkoutValidation";
 import { useCheckoutBooking } from "./useCheckoutBooking";
 
 // Receipt number is derived from the booking reference (PHC-24051 → REC-24051).
@@ -45,7 +46,13 @@ export default function ReceiptPage() {
   }
 
   const { booking } = state;
-  if (booking.status !== "PAID") return <Navigate to={`/checkout/${booking.bookingRef}/price`} replace />;
+  if (booking.status !== "PAID") {
+    const target =
+      booking.bookingChannel === "IN_PERSON" || booking.paymentCollectionMode === "PAY_DRIVER"
+        ? `/bookings/${booking.bookingRef}`
+        : `/checkout/${booking.bookingRef}/price`;
+    return <Navigate to={target} replace />;
+  }
 
   const { fare } = booking;
   const name = user?.fullName ?? "Guest";
@@ -134,8 +141,13 @@ export default function ReceiptPage() {
               <Icon name="car" size={20} />
             </span>
             <div>
-              <p className="text-[14px] font-bold text-[#0b2341]">{booking.vehicleSize}</p>
-              <p className="text-[12px] text-[#64748b]">Chauffeur-driven private hire · {booking.passengerCount} passengers</p>
+              <p className="text-[14px] font-bold text-[#0b2341]">
+                {booking.vehicleSize}
+                {booking.assignedVehicle ? ` · ${booking.assignedVehicle.colour} ${booking.assignedVehicle.make}` : ""}
+              </p>
+              <p className="text-[12px] text-[#64748b]">
+                {booking.assignedVehicle ? `Reg: ${booking.assignedVehicle.registrationNumber} · ` : ""}Chauffeur-driven private hire · {booking.passengerCount} passengers
+              </p>
             </div>
           </div>
         </section>
@@ -148,14 +160,53 @@ export default function ReceiptPage() {
             </span>
           </div>
           <dl className="mt-3 flex flex-col gap-2.5 text-[13px]">
-            <div className="flex justify-between">
-              <dt className="text-[#334155]">{booking.vehicleSize} Base Tariff</dt>
-              <dd className="font-semibold text-[#0b2341]">{formatGbp(fare.basePence)}</dd>
-            </div>
+            {fare.pricingModel === "DISTANCE_V2" ? (
+              <>
+                {(booking.estimatedDistanceMiles ?? fare.distanceMiles) != null && (
+                  <div className="flex justify-between">
+                    <dt className="text-[#334155]">Estimated Journey Distance</dt>
+                    <dd className="font-semibold text-[#0b2341]">{booking.estimatedDistanceMiles ?? fare.distanceMiles} miles (approx.)</dd>
+                  </div>
+                )}
+                {fare.baseFarePence != null && (
+                  <div className="flex justify-between">
+                    <dt className="text-[#334155]">Base Fare ({booking.vehicleSize})</dt>
+                    <dd className="font-semibold text-[#0b2341]">{formatGbp(fare.baseFarePence)}</dd>
+                  </div>
+                )}
+                {fare.distanceChargePence != null && (
+                  <div className="flex justify-between">
+                    <dt className="text-[#334155]">Distance Charge</dt>
+                    <dd className="font-semibold text-[#0b2341]">{formatGbp(fare.distanceChargePence)}</dd>
+                  </div>
+                )}
+                {(fare.minimumFareAdjustmentPence ?? 0) > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="text-[#334155]">Minimum Fare Adjustment</dt>
+                    <dd className="font-semibold text-[#0b2341]">{formatGbp(fare.minimumFareAdjustmentPence!)}</dd>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <dt className="text-[#334155]">Subtotal Before Discounts</dt>
+                  <dd className="font-semibold text-[#0b2341]">{formatGbp(fare.basePence)}</dd>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between">
+                <dt className="text-[#334155]">{booking.vehicleSize} Base Tariff</dt>
+                <dd className="font-semibold text-[#0b2341]">{formatGbp(fare.basePence)}</dd>
+              </div>
+            )}
             <div className="flex justify-between">
               <dt className="font-semibold text-[#dc2626]">Online Booking Discount (15%)</dt>
               <dd className="font-semibold text-[#dc2626]">-{formatGbp(fare.discountPence)}</dd>
             </div>
+            {(fare.voucherDiscountPence ?? 0) > 0 && (
+              <div className="flex justify-between">
+                <dt className="font-semibold text-[#dc2626]">Loyalty Voucher ({fare.voucherCode ?? "LOYAL10"} · 10%)</dt>
+                <dd className="font-semibold text-[#dc2626]">-{formatGbp(fare.voucherDiscountPence ?? 0)}</dd>
+              </div>
+            )}
             <div className="flex justify-between">
               <dt className="text-[#334155]">Airport Drop-off Terminal Access Fee</dt>
               <dd className="rounded bg-[#e0f2fe] px-2 text-[12px] text-[#0369a1]">Included (£0.00)</dd>
@@ -171,15 +222,38 @@ export default function ReceiptPage() {
           </dl>
           <div className="mt-4 rounded-xl bg-[#e8f1fd] p-4">
             <div className="flex items-end justify-between">
-              <p className="text-[13px] font-bold tracking-[0.3px] text-[#0b2341] uppercase">Total amount paid</p>
+              <p className="text-[13px] font-bold tracking-[0.3px] text-[#0b2341] uppercase">Net amount paid</p>
               <p data-testid="receipt-total" className="text-[24px] font-bold text-[#0b2341]">
-                {formatGbp(fare.totalPence)} <span className="text-[12px] font-medium">GBP</span>
+                {formatGbp(booking.netPaidPence ?? fare.totalPence)} <span className="text-[12px] font-medium">GBP</span>
               </p>
             </div>
-            <p className="mt-2 flex items-center gap-2 text-[12px] text-[#334155]">
-              Paid via card ending in •••• {booking.cardLast4 ?? "????"}
+            <p data-testid="receipt-payment-method" className="mt-2 flex items-center gap-2 text-[12px] text-[#334155]">
+              Original Payment ({booking.paymentRef ?? "TXN"}): {formatGbp(booking.originalFarePence ?? fare.totalPence)} via{" "}
+              {booking.paymentMethod ? PAYMENT_METHOD_LABELS[booking.paymentMethod] : "Card"}
+              {booking.cardLast4 ? ` ending in •••• ${booking.cardLast4}` : ""}
+              {booking.paidAt ? ` · ${formatUkDateTime(booking.paidAt)}` : ""}
             </p>
           </div>
+
+          {booking.settlements && booking.settlements.length > 0 && (
+            <div data-testid="receipt-settlements" className="mt-3 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
+              <p className="text-[11px] font-bold tracking-[0.5px] text-[#0b2341] uppercase">Amendment Settlements</p>
+              <ul className="mt-2 flex flex-col gap-1.5 text-[12px] text-[#334155]">
+                {booking.settlements.map((s) => (
+                  <li key={s.id} className="flex items-center justify-between gap-2">
+                    <span>
+                      <strong>{s.settlementRef}</strong> ·{" "}
+                      {s.txType === "ADDITIONAL_PAYMENT" ? "Additional Payment" : "Simulated Refund"} (
+                      {formatUkDateTime(s.createdAt)})
+                    </span>
+                    <span className={`font-bold ${s.txType === "ADDITIONAL_PAYMENT" ? "text-[#0b2341]" : "text-[#166534]"}`}>
+                      {s.txType === "ADDITIONAL_PAYMENT" ? `+${formatGbp(s.amountPence)}` : `-${formatGbp(s.amountPence)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
 
         <button type="button" onClick={() => navigate(`/receipt/${booking.bookingRef}/print`)} className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0284c7] text-[15px] font-semibold text-white">

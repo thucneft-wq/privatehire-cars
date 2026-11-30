@@ -2,8 +2,8 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { quoteFare, type FareQuote } from "../../../app/src/data/pricing";
 import { pool } from "../db.js";
-import { VEHICLES } from "../validation/bookings.js";
-import type { AvailabilityQuery } from "../validation/fleet.js";
+import { resolveJourneyRoute, VEHICLES } from "../validation/bookings.js";
+import type { AvailabilityQuery, CustomerAvailabilityQuery } from "../validation/fleet.js";
 import { londonToUtc } from "./customerEnquiryService.js";
 import { listDrivers, listVehicles, type DriverRecord, type VehicleRecord } from "./fleetService.js";
 
@@ -41,6 +41,9 @@ export interface AvailabilityResult {
     standard: FareQuote;
     "seven-seater": FareQuote;
   };
+  routeResolved: boolean;
+  estimatedDistanceMiles: number | null;
+  estimatedDurationMinutes: number | null;
 }
 
 interface OverlapRow extends RowDataPacket {
@@ -48,7 +51,7 @@ interface OverlapRow extends RowDataPacket {
   assigned_driver_id: number | null;
 }
 
-export async function checkAvailability(query: AvailabilityQuery): Promise<AvailabilityResult> {
+export async function checkAvailability(query: AvailabilityQuery & { distanceMiles?: number }): Promise<AvailabilityResult> {
   const startUtc = londonToUtc(query.journeyDate, query.journeyTime);
   const endUtc = new Date(startUtc.getTime() + SIMULATED_JOURNEY_MINUTES * 60_000);
 
@@ -60,6 +63,7 @@ export async function checkAvailability(query: AvailabilityQuery): Promise<Avail
        FROM bookings
        WHERE journey_status <> 'CANCELLED'
          AND (assigned_vehicle_id IS NOT NULL OR assigned_driver_id IS NOT NULL)
+         AND (status = 'PAID' OR hold_expires_at IS NULL OR hold_expires_at > UTC_TIMESTAMP())
          AND journey_datetime < ?
          AND DATE_ADD(journey_datetime, INTERVAL ? MINUTE) > ?`,
       [endUtc, SIMULATED_JOURNEY_MINUTES, startUtc],
@@ -120,8 +124,29 @@ export async function checkAvailability(query: AvailabilityQuery): Promise<Avail
   }
 
   // BD-04: Staff-assisted bookings do NOT receive the 15% online-only discount.
-  const standardQuote = quoteFare(VEHICLES.standard.label, { applyOnlineDiscount: false })!;
-  const sevenSeaterQuote = quoteFare(VEHICLES["seven-seater"].label, { applyOnlineDiscount: false })!;
+  const hasRouteInput = Boolean(
+    query.pickupLocation ||
+      query.destination ||
+      query.pickupLat !== undefined ||
+      query.pickupLng !== undefined ||
+      query.destinationLat !== undefined ||
+      query.destinationLng !== undefined,
+  );
+  const resolvedRoute = hasRouteInput
+    ? resolveJourneyRoute({
+        pickupLocation: query.pickupLocation ?? "",
+        destination: query.destination ?? "",
+        pickupLat: query.pickupLat ?? null,
+        pickupLng: query.pickupLng ?? null,
+        destinationLat: query.destinationLat ?? null,
+        destinationLng: query.destinationLng ?? null,
+      })
+    : null;
+  const distanceMiles =
+    resolvedRoute?.estimatedDistanceMiles ??
+    (typeof query.distanceMiles === "number" && Number.isFinite(query.distanceMiles) ? query.distanceMiles : 0);
+  const standardQuote = quoteFare(VEHICLES.standard.label, { applyOnlineDiscount: false, pricingModel: "DISTANCE_V2", distanceMiles })!;
+  const sevenSeaterQuote = quoteFare(VEHICLES["seven-seater"].label, { applyOnlineDiscount: false, pricingModel: "DISTANCE_V2", distanceMiles })!;
 
   return {
     journeyDate: query.journeyDate,
@@ -143,5 +168,64 @@ export async function checkAvailability(query: AvailabilityQuery): Promise<Avail
       standard: standardQuote,
       "seven-seater": sevenSeaterQuote,
     },
+    routeResolved: resolvedRoute !== null,
+    estimatedDistanceMiles: resolvedRoute?.estimatedDistanceMiles ?? null,
+    estimatedDurationMinutes: resolvedRoute?.estimatedDurationMinutes ?? null,
+  };
+}
+
+export interface CustomerAvailabilityResult {
+  available: boolean;
+  reserved: false;
+  journeyDate: string;
+  journeyTime: string;
+  journeyStartUtc: string;
+  journeyEndUtc: string;
+  durationMinutes: number;
+  passengerCount: number;
+  vehicleSize: "standard" | "seven-seater";
+  vehicleLabel: string;
+  availableVehicleCount: number;
+  fare: FareQuote;
+  routeResolved: boolean;
+  estimatedDistanceMiles: number | null;
+  estimatedDurationMinutes: number | null;
+  unavailableReason: "NO_SUITABLE_VEHICLE" | "NO_AVAILABLE_DRIVER" | null;
+}
+
+/** Customer-facing availability check reusing shared MySQL fleet/driver data without exposing staff/driver PII. */
+export async function checkCustomerAvailability(
+  query: CustomerAvailabilityQuery & { distanceMiles?: number },
+): Promise<CustomerAvailabilityResult> {
+  const result = await checkAvailability(query);
+  const availableVehicleCount = result.vehicles.available.length;
+  const available = availableVehicleCount > 0 && result.drivers.available.length > 0;
+  const vehicleLabel = VEHICLES[query.vehicleSize].label;
+  const distanceMiles =
+    result.estimatedDistanceMiles ??
+    (typeof query.distanceMiles === "number" && Number.isFinite(query.distanceMiles) ? query.distanceMiles : 0);
+  const fare = quoteFare(vehicleLabel, { applyOnlineDiscount: true, pricingModel: "DISTANCE_V2", distanceMiles })!;
+
+  return {
+    available,
+    reserved: false,
+    journeyDate: result.journeyDate,
+    journeyTime: result.journeyTime,
+    journeyStartUtc: result.journeyStartUtc,
+    journeyEndUtc: result.journeyEndUtc,
+    durationMinutes: result.durationMinutes,
+    passengerCount: result.passengerCount,
+    vehicleSize: query.vehicleSize,
+    vehicleLabel,
+    availableVehicleCount,
+    fare,
+    routeResolved: result.routeResolved,
+    estimatedDistanceMiles: result.estimatedDistanceMiles,
+    estimatedDurationMinutes: result.estimatedDurationMinutes,
+    unavailableReason: available
+      ? null
+      : availableVehicleCount === 0
+        ? "NO_SUITABLE_VEHICLE"
+        : "NO_AVAILABLE_DRIVER",
   };
 }

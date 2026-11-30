@@ -25,20 +25,20 @@ export function splitPlace(place: string): [string, string] {
 
 export function CheckoutHeader({ title, subtitle, onBack, onClose, avatarName }: { title: string; subtitle?: string; onBack: () => void; onClose: () => void; avatarName: string }) {
   return (
-    <header className="flex items-center gap-2 px-4 pt-3 pb-2">
-      <button type="button" onClick={onBack} aria-label="Back" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#0b2341] hover:bg-[#e2e8f0]">
-        <Icon name="arrowLeft" size={18} />
+    <header className="flex items-center gap-1.5 px-3 pt-2.5 pb-1.5">
+      <button type="button" onClick={onBack} aria-label="Back" className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#0b2341] hover:bg-[#e2e8f0]">
+        <Icon name="arrowLeft" size={17} />
       </button>
-      <BrandLogo className="h-9 w-auto shrink-0" />
+      <BrandLogo className="h-7 w-auto shrink-0" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[14px] leading-5 font-bold text-[#0b2341]">{title}</p>
-        {subtitle && <p className="truncate text-[11px] leading-4 text-[#64748b]">{subtitle}</p>}
+        <p data-testid="checkout-header-title" className="text-[13.5px] leading-4 font-bold text-[#0b2341] break-words">{title}</p>
+        {subtitle && <p className="text-[11px] leading-3.5 text-[#64748b]">{subtitle}</p>}
       </div>
-      <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#0b2341] text-[12px] font-bold text-white">
+      <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#0b2341] text-[11px] font-bold text-white">
         {initials(avatarName)}
       </span>
-      <button type="button" onClick={onClose} aria-label="Close" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#0b2341] hover:bg-[#e2e8f0]">
-        <Icon name="close" size={18} />
+      <button type="button" onClick={onClose} aria-label="Close" className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#0b2341] hover:bg-[#e2e8f0]">
+        <Icon name="close" size={17} />
       </button>
     </header>
   );
@@ -47,7 +47,7 @@ export function CheckoutHeader({ title, subtitle, onBack, onClose, avatarName }:
 // Step indicator. `current` is 0-based; earlier steps show a tick.
 export function Stepper({ items, current }: { items: string[]; current: number }) {
   return (
-    <ol aria-label="Booking progress" className={`${CARD} mx-4 grid grid-cols-4 gap-1 px-3 py-3`}>
+    <ol aria-label="Booking progress" className={`${CARD} mx-4 grid grid-cols-4 gap-1 px-2.5 py-2`}>
       {items.map((label, i) => {
         const done = i < current;
         const active = i === current;

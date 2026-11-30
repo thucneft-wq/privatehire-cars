@@ -22,6 +22,8 @@ export interface VerifiedCustomerProfile {
   cardLast4: string | null;
 }
 
+export type BookingChannel = "ONLINE" | "TELEPHONE" | "IN_PERSON";
+
 export interface StaffCustomerBooking {
   id: number;
   bookingRef: string;
@@ -31,6 +33,45 @@ export interface StaffCustomerBooking {
   journeyDateTime: string;
   vehicleSize: string;
   status: "SAVED" | "PAID";
+  bookingChannel?: BookingChannel;
+  journeyStatus?: "CONFIRMED" | "CANCELLED" | "COMPLETED";
+  paymentCollectionMode?: PaymentCollectionMode | null;
+  completedAt?: string | null;
+  notificationMethod?: "EMAIL" | "SMS" | null;
+  smsArrivalStatus?: "SCHEDULED_SIMULATED" | "NOT_SELECTED" | null;
+  driverArrivalNotifiedAt?: string | null;
+}
+
+export interface StaffManagedBooking {
+  id: number;
+  bookingRef: string;
+  customerId: number;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string | null;
+  bookingChannel: BookingChannel;
+  paymentCollectionMode: PaymentCollectionMode;
+  serviceName: string;
+  pickupLocation: string;
+  destination: string;
+  journeyDateTime: string;
+  passengerCount: number;
+  vehicleSize: string;
+  status: "SAVED" | "PAID";
+  journeyStatus: "CONFIRMED" | "CANCELLED" | "COMPLETED";
+  farePence: number;
+  paymentRef: string | null;
+  paidAt: string | null;
+  holdExpiresAt: string | null;
+  completedAt: string | null;
+  vehicleRegistration: string | null;
+  vehicleMake: string | null;
+  vehicleModel: string | null;
+  vehicleColour: string | null;
+  driverName: string | null;
+  notificationMethod: "EMAIL" | "SMS" | null;
+  smsArrivalStatus: "SCHEDULED_SIMULATED" | "NOT_SELECTED" | null;
+  driverArrivalNotifiedAt: string | null;
 }
 
 export interface SimulatedOtpResponse {
@@ -50,7 +91,7 @@ export interface NewCustomerBeginResponse {
 }
 
 export interface EmailSettings {
-  provider: "EMAILJS" | "MOCK";
+  provider: "EMAILJS" | "SMTP" | "MOCK";
   testMode: boolean;
   testRecipient: string | null;
 }
@@ -119,6 +160,164 @@ export interface Booking {
   farePence?: number | null;
 }
 
+export type ResourceStatus = "ACTIVE" | "INACTIVE";
+export type VehicleCategory = "standard" | "seven-seater";
+
+export interface VehicleRecord {
+  id: number;
+  registrationNumber: string;
+  make: string;
+  model: string;
+  colour: string;
+  passengerCapacity: number;
+  vehicleCategory: VehicleCategory;
+  status: ResourceStatus;
+  createdAt: string;
+}
+
+export interface CreateVehicleInput {
+  registrationNumber: string;
+  make: string;
+  model: string;
+  colour: string;
+  passengerCapacity: number;
+  vehicleCategory: VehicleCategory;
+}
+
+export interface DriverRecord {
+  id: number;
+  fullName: string;
+  phone: string;
+  email: string;
+  licenceNumber: string;
+  status: ResourceStatus;
+  createdAt: string;
+}
+
+export interface CreateDriverInput {
+  fullName: string;
+  phone: string;
+  email: string;
+  licenceNumber: string;
+}
+
+export type UnavailableReason = "INACTIVE" | "CATEGORY_MISMATCH" | "INSUFFICIENT_CAPACITY" | "BOOKED_OVERLAP";
+
+export interface UnavailableVehicle extends VehicleRecord {
+  reason: UnavailableReason;
+  reasonDetail: string;
+}
+
+export interface UnavailableDriver extends DriverRecord {
+  reason: UnavailableReason;
+  reasonDetail: string;
+}
+
+export interface FareQuote {
+  pricingModel?: "FLAT_V1" | "DISTANCE_V2";
+  distanceMiles?: number | null;
+  baseFarePence?: number;
+  distanceChargePence?: number;
+  minimumFareAdjustmentPence?: number;
+  basePence: number;
+  discountPence: number;
+  totalPence: number;
+}
+
+export interface StaffAvailabilityResult {
+  journeyDate: string;
+  journeyTime: string;
+  journeyStartUtc: string;
+  journeyEndUtc: string;
+  durationMinutes: number;
+  passengerCount: number;
+  vehicleSize: VehicleCategory | null;
+  vehicles: {
+    available: VehicleRecord[];
+    unavailable: UnavailableVehicle[];
+  };
+  drivers: {
+    available: DriverRecord[];
+    unavailable: UnavailableDriver[];
+  };
+  staffQuotes: {
+    standard: FareQuote;
+    "seven-seater": FareQuote;
+  };
+  routeResolved?: boolean;
+  estimatedDistanceMiles?: number | null;
+  estimatedDurationMinutes?: number | null;
+}
+
+/** Typed handoff contract for SCRUM-27 Staff-Assisted Booking consumption. */
+export interface StaffBookingAvailabilityHandoff {
+  journeyDate: string;
+  journeyTime: string;
+  passengerCount: number;
+  vehicleCategory: VehicleCategory;
+  vehicleId: number;
+  driverId: number;
+  staffQuotePence: number;
+}
+
+export type StaffPaymentMethod = "visa" | "mastercard" | "amex" | "paypal" | "apple_pay";
+
+export type PaymentCollectionMode = "ONLINE" | "COUNTER_CASH" | "COUNTER_CARD" | "PAY_DRIVER";
+
+export interface StaffBookingPaymentInput {
+  paymentMethod: StaffPaymentMethod;
+  cardholderName?: string;
+  cardNumber?: string;
+  expiry?: string;
+  cvv?: string;
+  billingPostcode?: string;
+  walletEmail?: string;
+  simulateOutcome?: "approve" | "decline";
+}
+
+export interface CreateStaffBookingInput {
+  customerId: number;
+  channel: "TELEPHONE" | "IN_PERSON";
+  serviceName: string;
+  pickupLocation: string;
+  destination: string;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  destinationLat?: number | null;
+  destinationLng?: number | null;
+  journeyDate: string;
+  journeyTime: string;
+  passengerCount: number;
+  vehicleSize: VehicleCategory;
+  vehicleId: number;
+  driverId: number;
+  idempotencyKey?: string;
+  collectionMode?: PaymentCollectionMode;
+  payment?: StaffBookingPaymentInput;
+}
+
+export interface StaffCreatedBooking {
+  id: number;
+  bookingRef: string;
+  customerId: number;
+  customerName: string;
+  bookingChannel: "TELEPHONE" | "IN_PERSON";
+  serviceName: string;
+  pickupLocation: string;
+  destination: string;
+  journeyDateTime: string;
+  passengerCount: number;
+  vehicleSize: string;
+  status: "SAVED" | "PAID";
+  journeyStatus: "CONFIRMED" | "CANCELLED" | "COMPLETED";
+  paymentCollectionMode?: PaymentCollectionMode | null;
+  fare: FareQuote;
+  paymentRef: string | null;
+  vehicleRegistration: string;
+  driverName: string;
+  holdExpiresAt: string | null;
+}
+
 export interface EnquiryResponse {
   id: number;
   enquiryId: number;
@@ -127,7 +326,7 @@ export interface EnquiryResponse {
   body: string;
   intendedTo: string;
   deliveredTo: string | null;
-  provider: "EMAILJS" | "MOCK";
+  provider: "EMAILJS" | "SMTP" | "MOCK";
   testMode: boolean;
   sendStatus: SendStatus;
   attemptCount: number;

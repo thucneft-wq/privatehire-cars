@@ -14,6 +14,7 @@ import {
   verifyNewCustomerOtp,
 } from "../services/callerVerificationService.js";
 import {
+  createVerifiedStaffCustomer,
   getVerifiedCustomerProfile,
   listVerifiedCustomerBookings,
   searchCustomersByPhone,
@@ -52,6 +53,18 @@ staffCustomersRouter.post("/new/otp/verify", async (req, res) => {
 staffCustomersRouter.post("/new/begin", async (req, res) => {
   const { phone } = parseInput(NewCustomerPhoneBody, req.body);
   res.json(await beginVerifiedNewCustomerCreation(res.locals.staffId!, phone, res.locals.sessionIssuedAt!));
+});
+
+const CreateStaffCustomerBody = z.object({
+  fullName: z.string().default(""),
+  email: z.string().default(""),
+  homeAddress: z.string().default(""),
+});
+
+staffCustomersRouter.post("/new", async (req, res) => {
+  const body = parseInput(CreateStaffCustomerBody, req.body);
+  const customer = await createVerifiedStaffCustomer(res.locals.staffId!, res.locals.sessionIssuedAt!, body);
+  res.status(201).json({ customer });
 });
 
 staffCustomersRouter.get("/new/entry", async (_req, res) => {

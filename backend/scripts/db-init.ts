@@ -123,6 +123,12 @@ async function upgradeFleetAndAvailability() {
       created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+  const [bookingsTable] = await conn.query<RowDataPacket[]>(
+    "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = 'bookings'",
+    [name],
+  );
+  if (bookingsTable.length === 0) return;
+
   const [cols] = await conn.query<RowDataPacket[]>(
     "SELECT 1 FROM information_schema.columns WHERE table_schema = ? AND table_name = 'bookings' AND column_name = 'journey_status'",
     [name],
@@ -148,6 +154,22 @@ try {
     await upgradeCustomerPhoneNormalized();
     await upgradeCallerVerifications();
     await upgradeFleetAndAvailability();
+    const [bookingsExists] = await conn.query<RowDataPacket[]>(
+      "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = 'bookings'",
+      [name],
+    );
+    if (bookingsExists.length > 0) {
+      await conn.query(`CREATE TABLE IF NOT EXISTS journey_reviews (
+          id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+          booking_id  INT UNSIGNED NOT NULL UNIQUE,
+          customer_id INT UNSIGNED NOT NULL,
+          rating      TINYINT UNSIGNED NOT NULL,
+          comment     VARCHAR(1000) NOT NULL,
+          created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (booking_id)  REFERENCES bookings(id)  ON DELETE CASCADE,
+          FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    }
   } else {
     const schema = await readFile(path.join(BE_ROOT, "sql", "001_schema.sql"), "utf8");
     await conn.query(schema);

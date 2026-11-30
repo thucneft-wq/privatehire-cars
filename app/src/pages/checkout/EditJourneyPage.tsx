@@ -9,13 +9,15 @@ import MobileFrame from "../../components/MobileFrame";
 import Icon from "../../components/Icon";
 import { CARD, CheckoutHeader, Chip, splitPlace } from "../../components/checkout/CheckoutUi";
 import { getCurrentUser } from "../../services/auth";
-import { getBooking, saveTrip, type CheckoutBooking } from "../../services/support";
+import { amendBooking, getBooking, type CheckoutBooking } from "../../services/support";
 import { DESTINATION_SUGGESTIONS, PICKUP_SUGGESTIONS, type MockLocation } from "../../data/locations";
 import { VEHICLE_LABELS } from "../../data/pricing";
 import { validateDestination, validatePickupLocation } from "../../validation/journeyValidation";
 
 // Khóa xe trong bookings.vehicle_size → khóa xe của app (xem backend/src/validation/bookings.ts).
-const VEHICLE_KEY: Record<string, string> = Object.fromEntries(Object.entries(VEHICLE_LABELS).map(([key, label]) => [label, key]));
+const VEHICLE_KEY: Record<string, "standard" | "seven-seater"> = Object.fromEntries(
+  Object.entries(VEHICLE_LABELS).map(([key, label]) => [label, key as "standard" | "seven-seater"]),
+);
 
 // Ngày và giờ theo giờ UK (chuyến lưu ở UTC).
 function ukDateAndTime(iso: string): { date: string; time: string } {
@@ -125,8 +127,7 @@ export default function EditJourneyPage() {
 
     setSaving(true);
     setSaveError(null);
-    const r = await saveTrip({
-      serviceName: booking.serviceName,
+    const r = await amendBooking(booking.bookingRef, {
       pickupLocation: pickup.trim(),
       destination: destination.trim(),
       journeyDate: date,
@@ -140,7 +141,9 @@ export default function EditJourneyPage() {
       setSaveError(r.message);
       return;
     }
-    navigate(`/checkout/${r.data.booking.bookingRef}/price`);
+    navigate(`/checkout/${booking.bookingRef}/price`, {
+      state: { editedDestination: booking.destination !== destination.trim(), previousTotalPence: booking.fare.totalPence },
+    });
   }
 
   return (

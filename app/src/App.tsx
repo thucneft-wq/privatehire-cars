@@ -30,6 +30,8 @@ import { ChangePasswordPage, ForgotPasswordPage, PasswordChangedPage, VerifyRese
 import PriceReviewPage from "./pages/checkout/PriceReviewPage";
 import EditJourneyPage from "./pages/checkout/EditJourneyPage";
 import NotificationPage from "./pages/checkout/NotificationPage";
+import PaymentMethodPage from "./pages/checkout/PaymentMethodPage";
+import PaymentFailedPage from "./pages/checkout/PaymentFailedPage";
 import PaymentSuccessPage from "./pages/checkout/PaymentSuccessPage";
 import ReceiptPage from "./pages/checkout/ReceiptPage";
 import ReceiptPrintPage from "./pages/checkout/ReceiptPrintPage";
@@ -40,6 +42,11 @@ import VehicleSizePage from "./pages/VehicleSizePage";
 import AvailabilityPage from "./pages/AvailabilityPage";
 import ProfilePage from "./pages/ProfilePage";
 import SupportPage from "./pages/SupportPage";
+import BookingHistoryPage from "./pages/BookingHistoryPage";
+import AlertsPage from "./pages/AlertsPage";
+import BookingDetailsPage from "./pages/BookingDetailsPage";
+import AmendBookingPage from "./pages/AmendBookingPage";
+import JourneyReviewPage from "./pages/JourneyReviewPage";
 import { GalleryIndex, GalleryScreen } from "./pages/GalleryPage";
 
 export default function App() {
@@ -62,9 +69,16 @@ export default function App() {
       <Route path="/availability" element={<RequireAuth><AvailabilityPage /></RequireAuth>} />
       <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
       <Route path="/support" element={<RequireAuth><SupportPage /></RequireAuth>} />
+      <Route path="/bookings" element={<RequireAuth><BookingHistoryPage /></RequireAuth>} />
+      <Route path="/alerts" element={<RequireAuth><AlertsPage /></RequireAuth>} />
+      <Route path="/bookings/:ref" element={<RequireAuth><BookingDetailsPage /></RequireAuth>} />
+      <Route path="/bookings/:ref/amend" element={<RequireAuth><AmendBookingPage /></RequireAuth>} />
+      <Route path="/bookings/:ref/review" element={<RequireAuth><JourneyReviewPage /></RequireAuth>} />
       <Route path="/checkout/:ref/price" element={<RequireAuth><PriceReviewPage /></RequireAuth>} />
       <Route path="/checkout/:ref/edit" element={<RequireAuth><EditJourneyPage /></RequireAuth>} />
       <Route path="/checkout/:ref/notify" element={<RequireAuth><NotificationPage /></RequireAuth>} />
+      <Route path="/checkout/:ref/payment" element={<RequireAuth><PaymentMethodPage /></RequireAuth>} />
+      <Route path="/checkout/:ref/payment-failed" element={<RequireAuth><PaymentFailedPage /></RequireAuth>} />
       <Route path="/checkout/:ref/success" element={<RequireAuth><PaymentSuccessPage /></RequireAuth>} />
       <Route path="/receipt/:ref" element={<RequireAuth><ReceiptPage /></RequireAuth>} />
       <Route path="/receipt/:ref/print" element={<RequireAuth><ReceiptPrintPage /></RequireAuth>} />

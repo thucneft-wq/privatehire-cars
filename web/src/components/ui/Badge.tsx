@@ -32,12 +32,12 @@ export function StatusBadge({ status }: { status: EnquiryStatus }) {
   );
 }
 
-export function SendBadge({ status }: { status: SendStatus }) {
+export function SendBadge({ status, simulated }: { status: SendStatus; simulated?: boolean }) {
   if (status === "SENT") {
     return (
       <span className={cn(base, "border border-success bg-success-fill text-ink")}>
         <Icon name="check" size={14} className="text-success" />
-        Sent
+        {simulated ? "Sent (Simulated)" : "Sent"}
       </span>
     );
   }

@@ -14,7 +14,8 @@ import AppBar from "../components/AppBar";
 import Icon, { type IconName } from "../components/Icon";
 import MobileFrame from "../components/MobileFrame";
 import { useBooking } from "../context/BookingContext";
-import { searchLocations, type MockLocation } from "../data/locations";
+import { resolveLocationCoordinates, searchLocations, type MockLocation } from "../data/locations";
+import { estimateJourneyDistanceAndDuration } from "../data/pricing";
 import { getDayOfWeek, getTodayIso, validateJourneyForm, type JourneyErrors, type JourneyFormData } from "../validation/journeyValidation";
 
 const FONT = "font-['Inter',sans-serif]";
@@ -138,7 +139,18 @@ function QuickButtons({ onMap, onSaved }: { onMap: () => void; onSaved: () => vo
 // ---------- trang ----------
 export default function JourneyDetailsPage() {
   const navigate = useNavigate();
-  const { selectedService, pickupLocation, destination, journeyDate, journeyTime, setJourneyDetails } = useBooking();
+  const {
+    selectedService,
+    pickupLocation,
+    destination,
+    pickupLat,
+    pickupLng,
+    destinationLat,
+    destinationLng,
+    journeyDate,
+    journeyTime,
+    setJourneyDetails,
+  } = useBooking();
 
   const [viewMode, setViewMode] = useState<ViewMode>("form");
   const [mapTarget, setMapTarget] = useState<Target>("pickup");
@@ -160,7 +172,15 @@ export default function JourneyDetailsPage() {
 
   function handleChange(field: keyof JourneyFormData, value: string) {
     setFormData((prev) => ({ ...prev, [field]: value }));
-    setJourneyDetails({ [field]: value });
+    if (field === "pickupLocation") {
+      const resolved = resolveLocationCoordinates(value);
+      setJourneyDetails({ pickupLocation: value, pickupLat: resolved?.lat ?? null, pickupLng: resolved?.lng ?? null });
+    } else if (field === "destination") {
+      const resolved = resolveLocationCoordinates(value);
+      setJourneyDetails({ destination: value, destinationLat: resolved?.lat ?? null, destinationLng: resolved?.lng ?? null });
+    } else {
+      setJourneyDetails({ [field]: value });
+    }
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
   }
 
@@ -168,7 +188,14 @@ export default function JourneyDetailsPage() {
     const newPickup = formData.destination;
     const newDest = formData.pickupLocation;
     setFormData((prev) => ({ ...prev, pickupLocation: newPickup, destination: newDest }));
-    setJourneyDetails({ pickupLocation: newPickup, destination: newDest });
+    setJourneyDetails({
+      pickupLocation: newPickup,
+      destination: newDest,
+      pickupLat: destinationLat,
+      pickupLng: destinationLng,
+      destinationLat: pickupLat,
+      destinationLng: pickupLng,
+    });
     setErrors((prev) => ({ ...prev, pickupLocation: undefined, destination: undefined }));
   }
 
@@ -186,30 +213,75 @@ export default function JourneyDetailsPage() {
 
   function handleSelectFromSearch(location: MockLocation, target: Target) {
     const fullAddress = `${location.name}, ${location.postcode}`;
-    handleChange(target === "pickup" ? "pickupLocation" : "destination", fullAddress);
+    if (target === "pickup") {
+      setFormData((prev) => ({ ...prev, pickupLocation: fullAddress }));
+      setJourneyDetails({ pickupLocation: fullAddress, pickupLat: location.lat, pickupLng: location.lng });
+      setErrors((prev) => ({ ...prev, pickupLocation: undefined }));
+    } else {
+      setFormData((prev) => ({ ...prev, destination: fullAddress }));
+      setJourneyDetails({ destination: fullAddress, destinationLat: location.lat, destinationLng: location.lng });
+      setErrors((prev) => ({ ...prev, destination: undefined }));
+    }
     setViewMode("form");
   }
 
   function handleConfirmFromMap() {
-    handleChange(mapTarget === "pickup" ? "pickupLocation" : "destination", pinnedLocation.fullValue);
+    const latNum = Number((53.505 - (pin.y / 100) * 0.16).toFixed(4));
+    const lngNum = Number((-2.335 + (pin.x / 100) * 0.15).toFixed(4));
+    if (mapTarget === "pickup") {
+      setFormData((prev) => ({ ...prev, pickupLocation: pinnedLocation.fullValue }));
+      setJourneyDetails({ pickupLocation: pinnedLocation.fullValue, pickupLat: latNum, pickupLng: lngNum });
+      setErrors((prev) => ({ ...prev, pickupLocation: undefined }));
+    } else {
+      setFormData((prev) => ({ ...prev, destination: pinnedLocation.fullValue }));
+      setJourneyDetails({ destination: pinnedLocation.fullValue, destinationLat: latNum, destinationLng: lngNum });
+      setErrors((prev) => ({ ...prev, destination: undefined }));
+    }
     setViewMode("form");
   }
 
   function handleUseCurrentLocation() {
-    handleChange("pickupLocation", "Manchester Piccadilly Station, M1 2PB");
+    setFormData((prev) => ({ ...prev, pickupLocation: "Manchester Piccadilly Station, M1 2PB" }));
+    setJourneyDetails({
+      pickupLocation: "Manchester Piccadilly Station, M1 2PB",
+      pickupLat: 53.4774,
+      pickupLng: -2.2309,
+    });
+    setErrors((prev) => ({ ...prev, pickupLocation: undefined }));
     setViewMode("form");
   }
 
   function handleSubmit(e?: FormEvent) {
     if (e) e.preventDefault();
     const validationErrors = validateJourneyForm(formData, new Date());
+    const resolvedPickup =
+      pickupLat != null && pickupLng != null
+        ? { lat: pickupLat, lng: pickupLng }
+        : resolveLocationCoordinates(formData.pickupLocation);
+    const resolvedDest =
+      destinationLat != null && destinationLng != null
+        ? { lat: destinationLat, lng: destinationLng }
+        : resolveLocationCoordinates(formData.destination);
+
+    if (!validationErrors.pickupLocation && !resolvedPickup) {
+      validationErrors.pickupLocation = "Select a supported Manchester location, postcode, or pin on the map.";
+    }
+    if (!validationErrors.destination && !resolvedDest) {
+      validationErrors.destination = "Select a supported Manchester location, postcode, or pin on the map.";
+    }
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       const first = (["pickupLocation", "destination", "journeyDate", "journeyTime"] as const).find((f) => validationErrors[f]);
       if (first) document.getElementById(first)?.focus();
       return;
     }
-    setJourneyDetails(formData);
+    setJourneyDetails({
+      ...formData,
+      pickupLat: resolvedPickup!.lat,
+      pickupLng: resolvedPickup!.lng,
+      destinationLat: resolvedDest!.lat,
+      destinationLng: resolvedDest!.lng,
+    });
     navigate("/vehicle");
   }
 
@@ -672,25 +744,39 @@ export default function JourneyDetailsPage() {
         </div>
 
         {/* Ước tính hoặc mẹo */}
-        {formData.pickupLocation && formData.destination && !hasErrors ? (
-          <p className="flex items-center justify-between rounded-xl bg-[#e3eefc] px-3.5 py-2.5 text-[12.5px] text-[#334155]">
-            <span className="flex items-center gap-1.5">
-              <Icon name="mapPin" size={14} /> Est. 10.4 miles • 22 mins
-            </span>
-            <span className="flex items-center gap-1.5 font-semibold text-[#0b4a8b]">
-              <Icon name="planeTakeoff" size={14} /> Flight monitoring included
-            </span>
-          </p>
-        ) : (
-          <p className="flex items-center gap-3 rounded-xl bg-[#e8eef9] px-3.5 py-3 text-[12.5px] leading-[18px] text-[#334155]">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#cfe9fb] text-[#0b5cad]">
-              <Icon name="info" size={17} />
-            </span>
-            <span>
-              Tip: You can use <span className="font-semibold text-[#0b5cad]">Search / Map</span> to pinpoint terminal drop-offs, train stations, or any postcode.
-            </span>
-          </p>
-        )}
+        {(() => {
+          const pCoords =
+            pickupLat != null && pickupLng != null
+              ? { lat: pickupLat, lng: pickupLng }
+              : resolveLocationCoordinates(formData.pickupLocation);
+          const dCoords =
+            destinationLat != null && destinationLng != null
+              ? { lat: destinationLat, lng: destinationLng }
+              : resolveLocationCoordinates(formData.destination);
+          if (formData.pickupLocation && formData.destination && pCoords && dCoords && !hasErrors) {
+            const est = estimateJourneyDistanceAndDuration(pCoords, dCoords);
+            return (
+              <p data-testid="journey-distance-estimate" className="flex items-center justify-between rounded-xl bg-[#e3eefc] px-3.5 py-2.5 text-[12.5px] text-[#334155]">
+                <span className="flex items-center gap-1.5">
+                  <Icon name="mapPin" size={14} /> Est. {est.estimatedDistanceMiles} miles • ~{est.estimatedDurationMinutes} mins
+                </span>
+                <span className="flex items-center gap-1.5 font-semibold text-[#0b4a8b]">
+                  <Icon name="planeTakeoff" size={14} /> Road approx. (1.25×)
+                </span>
+              </p>
+            );
+          }
+          return (
+            <p className="flex items-center gap-3 rounded-xl bg-[#e8eef9] px-3.5 py-3 text-[12.5px] leading-[18px] text-[#334155]">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#cfe9fb] text-[#0b5cad]">
+                <Icon name="info" size={17} />
+              </span>
+              <span>
+                Tip: You can use <span className="font-semibold text-[#0b5cad]">Search / Map</span> to pinpoint terminal drop-offs, train stations, or any postcode.
+              </span>
+            </p>
+          );
+        })()}
 
         <button
           type="submit"
@@ -718,7 +804,7 @@ export default function JourneyDetailsPage() {
           </span>
           <span aria-hidden="true">•</span>
           <span className="flex items-center gap-1">
-            <Icon name="car" size={13} /> Free cancellation up to 24h
+            <Icon name="car" size={13} /> Amendments permitted up to 24h before pickup
           </span>
         </p>
       </form>

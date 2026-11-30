@@ -6,7 +6,7 @@
 // nút "View Price" mở Price Review (SCRUM-72). AC-15 đã được bỏ theo yêu cầu của nhóm.
 // Thông tin tài xế / biển số là nội dung mẫu của thiết kế. Giữ mọi data-testid các bài test dùng.
 // =============================================================
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import vanPhoto from "../assets/car-van-photo.png";
 import standardPhoto from "../assets/car-standard-photo.png";
@@ -14,14 +14,14 @@ import AppBar from "../components/AppBar";
 import Icon, { type IconName } from "../components/Icon";
 import MobileFrame from "../components/MobileFrame";
 import { useBooking } from "../context/BookingContext";
-import { saveTrip } from "../services/support";
+import { formatGbp } from "../data/pricing";
+import { checkCustomerAvailability, saveTrip, type CustomerAvailabilityResponse } from "../services/support";
 import { formatDateDisplay } from "../validation/journeyValidation";
-import { calculateFleetAvailability, determineAvailability } from "../validation/availabilityRules";
 
 const FONT = "font-['Inter',sans-serif]";
 const CARD = "rounded-2xl bg-white shadow-[0px_1px_3px_rgba(15,23,42,0.06)]";
 
-export type AvailabilityState = "CHECKING" | "AVAILABLE" | "UNAVAILABLE";
+export type AvailabilityState = "CHECKING" | "AVAILABLE" | "UNAVAILABLE" | "ERROR";
 
 function Tile({ label, icon, children, testId }: { label: string; icon?: IconName; children: ReactNode; testId?: string }) {
   return (
@@ -38,37 +38,83 @@ function Tile({ label, icon, children, testId }: { label: string; icon?: IconNam
 
 export default function AvailabilityPage() {
   const navigate = useNavigate();
-  const { selectedService, pickupLocation, destination, journeyDate, journeyTime, passengerCount, vehicleSize, availabilityResult, setAvailabilityResult } =
+  const { selectedService, pickupLocation, destination, pickupLat, pickupLng, destinationLat, destinationLng, journeyDate, journeyTime, passengerCount, vehicleSize, setAvailabilityResult } =
     useBooking();
 
-  const [status, setStatus] = useState<AvailabilityState>(() => {
-    if (availabilityResult === "available") return "AVAILABLE";
-    if (availabilityResult === "unavailable") return "UNAVAILABLE";
-    return "CHECKING";
-  });
+  const [status, setStatus] = useState<AvailabilityState>("CHECKING");
   const [bannerOpen, setBannerOpen] = useState(true);
+  const [availabilityData, setAvailabilityData] = useState<CustomerAvailabilityResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string>("");
   // Mã chuyến đã lưu (PHC-…) để mở màn Price Review (SCRUM-72). Chỉ có khi xe còn trống.
   const [savedRef, setSavedRef] = useState<string | null>(null);
 
-  // Mô phỏng kiểm tra (600 ms để thấy rõ trạng thái đang kiểm tra)
-  useEffect(() => {
-    if (status !== "CHECKING" || !vehicleSize || !journeyDate || !journeyTime) return;
-    const timer = setTimeout(() => {
-      const result = determineAvailability(journeyDate, journeyTime, vehicleSize, passengerCount);
-      setStatus(result === "available" ? "AVAILABLE" : "UNAVAILABLE");
-      setAvailabilityResult(result);
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [status, journeyDate, journeyTime, vehicleSize, passengerCount, setAvailabilityResult]);
-
-  // Xe còn trống → lưu chuyến để khách hỏi "About a trip" ở trang Support. Lưu ngầm; lỗi không ảnh hưởng màn này.
   const serviceName = selectedService?.title;
-  useEffect(() => {
-    if (status !== "AVAILABLE" || !serviceName || !pickupLocation || !destination || !journeyDate || !journeyTime || !vehicleSize) return;
-    void saveTrip({ serviceName, pickupLocation, destination, journeyDate, journeyTime, passengerCount, vehicleSize }).then((r) => {
-      if (r.ok) setSavedRef(r.data.booking.bookingRef);
+
+  const runCheck = useCallback(async () => {
+    if (!serviceName || !pickupLocation || !destination || !journeyDate || !journeyTime || !vehicleSize) return;
+    setStatus("CHECKING");
+    setErrorMessage("");
+    setSavedRef(null);
+
+    const availRes = await checkCustomerAvailability({
+      journeyDate,
+      journeyTime,
+      passengerCount,
+      vehicleSize,
+      pickupLocation,
+      destination,
+      pickupLat,
+      pickupLng,
+      destinationLat,
+      destinationLng,
     });
-  }, [status, serviceName, pickupLocation, destination, journeyDate, journeyTime, passengerCount, vehicleSize]);
+    if (!availRes.ok) {
+      setStatus("ERROR");
+      setErrorMessage(availRes.message);
+      setAvailabilityResult(null);
+      return;
+    }
+
+    setAvailabilityData(availRes.data);
+    if (!availRes.data.available) {
+      setStatus("UNAVAILABLE");
+      setAvailabilityResult("unavailable");
+      return;
+    }
+
+    const saveRes = await saveTrip({
+      serviceName,
+      pickupLocation,
+      destination,
+      pickupLat,
+      pickupLng,
+      destinationLat,
+      destinationLng,
+      journeyDate,
+      journeyTime,
+      passengerCount,
+      vehicleSize,
+    });
+    if (!saveRes.ok) {
+      if (saveRes.reason === "error" && saveRes.message.toLowerCase().includes("available")) {
+        setStatus("UNAVAILABLE");
+        setAvailabilityResult("unavailable");
+        return;
+      }
+      setStatus("ERROR");
+      setErrorMessage(saveRes.message);
+      setAvailabilityResult(null);
+      return;
+    }
+
+    setSavedRef(saveRes.data.booking.bookingRef);
+    setStatus("AVAILABLE");
+    setAvailabilityResult("available");
+  }, [serviceName, pickupLocation, destination, pickupLat, pickupLng, destinationLat, destinationLng, journeyDate, journeyTime, passengerCount, vehicleSize, setAvailabilityResult]);
+
+  useEffect(() => {
+    void runCheck();
+  }, [runCheck]);
 
   // Điều kiện vào trang (sau khi khai báo hook)
   if (!selectedService) return <Navigate to="/services" replace />;
@@ -78,7 +124,8 @@ export default function AvailabilityPage() {
 
   const isVan = vehicleSize === "seven-seater";
   const fleetTitle = isVan ? "Seven-Seater" : "Standard Car";
-  const fleet = calculateFleetAvailability(journeyDate, journeyTime, vehicleSize, passengerCount);
+  const availableCount = availabilityData?.availableVehicleCount ?? 0;
+  const onlineFareLabel = availabilityData ? formatGbp(availabilityData.fare.totalPence) : "Calculating…";
   const split = (full: string) => {
     const parts = full.split(",");
     return { title: parts[0]?.trim() || full, sub: parts.slice(1).join(",").trim() };
@@ -151,10 +198,10 @@ export default function AvailabilityPage() {
                   </span>
                 </p>
                 <p className="pt-1 text-[14px] leading-5 text-[#334155]">
-                  Great news! A dedicated chauffeur vehicle has been allocated and secured for your travel slot.
+                  A suitable vehicle is available for your selected travel slot. Your trip ({savedRef ?? "saving"}) is ready for price review and payment.
                 </p>
                 <p className="flex items-center gap-1 pt-2 text-[12px] text-[#0b5cad]">
-                  <Icon name="clock" size={13} /> Auto-confirmed for your selected schedule
+                  <Icon name="clock" size={13} /> Saved for checkout — confirmed upon payment
                 </p>
               </div>
               <button type="button" onClick={() => setBannerOpen(false)} aria-label="Dismiss" className="absolute top-3 right-3 cursor-pointer text-[#475569]">
@@ -293,7 +340,10 @@ export default function AvailabilityPage() {
                 </div>
 
                 <p className="mt-3 flex items-center gap-2 text-[13px] text-[#334155]">
-                  <span className="size-2 rounded-full bg-[#0b4a8b]" aria-hidden="true" /> Fleet inventory active: <strong className="text-[#0b2341]">3 vehicles ready for slot</strong>
+                  <span className="size-2 rounded-full bg-[#0b4a8b]" aria-hidden="true" /> Fleet inventory active:{" "}
+                  <strong className="text-[#0b2341]">
+                    {availableCount} {availableCount === 1 ? "vehicle" : "vehicles"} available for slot
+                  </strong>
                 </p>
                 <div className="mt-3 rounded-xl bg-[#eef3fb] p-3">
                   <div className="relative flex h-[150px] items-center justify-center rounded-lg bg-white">
@@ -308,8 +358,8 @@ export default function AvailabilityPage() {
                       <p className="text-[13.5px] leading-5 text-[#334155]">{isVan ? "Mercedes-Benz V-Class" : "Mercedes E-Class"} or executive equivalent</p>
                     </div>
                     <div className="shrink-0 text-right">
-                      <p className="text-[11.5px] text-[#475569]">Fixed transparent fare</p>
-                      <p className="text-[20px] font-bold text-[#0b2341]">{isVan ? "£6.00" : "£4.00"}</p>
+                      <p className="text-[11.5px] text-[#475569]">Online fare (15% off)</p>
+                      <p className="text-[20px] font-bold text-[#0b2341]">{onlineFareLabel}</p>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-2 text-[12.5px] font-medium text-[#0b2341]">
@@ -334,59 +384,10 @@ export default function AvailabilityPage() {
                       <Icon name="badgeCheck" size={15} />
                     </span>
                     <span>
-                      <span className="block font-semibold text-[#0b2341]">Guaranteed vehicle assigned for this slot</span>
-                      Includes flight monitoring and 45 minutes complimentary wait time.
+                      <span className="block font-semibold text-[#0b2341]">Fleet slot matched for checkout</span>
+                      Vehicle registration and chauffeur details are issued after booking payment is completed.
                     </span>
                   </p>
-
-                  {/* Xe / tài xế được gán (nội dung mẫu) */}
-                  <div className="mt-2 rounded-lg bg-white p-3">
-                    <div className="flex items-center justify-between border-b border-[#eef2f7] pb-2.5">
-                      <p className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#0b2341]">
-                        <Icon name="car" size={15} /> Assigned Vehicle
-                      </p>
-                      <p className="flex items-center gap-2 text-[12px] text-[#475569]">
-                        <span className="rounded-md bg-[#dbe8f8] px-2 py-1 font-mono text-[12.5px] font-bold text-[#0b2341]">MC24 VCL</span>
-                        2024 {isVan ? "V-Class" : "E-Class"}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3 pt-2.5">
-                      <span className="flex size-10 items-center justify-center rounded-full bg-[#dbe8f8] text-[#0b5cad]">
-                        <Icon name="user" size={19} />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="flex items-center gap-1 text-[14px] font-semibold text-[#0b2341]">
-                          David Edwards <span className="text-[#0b5cad]"><Icon name="badgeCheck" size={14} /></span>
-                        </p>
-                        <p className="truncate text-[12px] text-[#475569]">Licensed Private Hire Chauffeur</p>
-                      </div>
-                      <span className="flex items-center gap-1 rounded-full bg-[#eef3fb] px-2 py-0.5 text-[12px] font-semibold text-[#0b2341]">
-                        <span className="text-[#f59e0b]"><Icon name="star" size={12} /></span> 4.98 <span className="font-normal text-[#475569]">(520+)</span>
-                      </span>
-                    </div>
-                    <div className="flex gap-2 pt-2.5 text-[11.5px] font-medium text-[#0b2341]">
-                      <span className="flex items-center gap-1 rounded-full bg-[#cfe9fb] px-2.5 py-1">
-                        <Icon name="shield" size={12} /> DBS Checked &amp; Certified
-                      </span>
-                      <span className="flex items-center gap-1 rounded-full bg-[#dbe8f8] px-2.5 py-1">
-                        <Icon name="shield" size={12} /> TfGM Licensed
-                      </span>
-                    </div>
-                    <p className="flex items-center justify-between pt-2.5 text-[12.5px] text-[#334155]">
-                      <span className="flex items-center gap-1">
-                        <Icon name="phone" size={13} /> Direct Contact:
-                      </span>
-                      <span className="font-semibold text-[#0b5cad]">+44 7700 900542</span>
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 pt-2.5">
-                      <a href="tel:+447700900542" className="flex h-11 items-center justify-center gap-2 rounded-lg bg-[#65b3fc] text-[14px] font-semibold text-[#0b2341] hover:bg-[#3f84c4] hover:text-white">
-                        <Icon name="phone" size={16} /> Call Driver
-                      </a>
-                      <button type="button" className="flex h-11 cursor-default items-center justify-center gap-2 rounded-lg border border-[#cbd5e1] bg-white text-[14px] font-semibold text-[#0b2341]">
-                        <Icon name="message" size={16} /> Message
-                      </button>
-                    </div>
-                  </div>
                 </div>
               </section>
               <div className="grid grid-cols-2 gap-2.5">
@@ -399,10 +400,10 @@ export default function AvailabilityPage() {
               </div>
               <section className={`${CARD} flex items-center justify-between gap-3 p-4`}>
                 <div>
-                  <p className="text-[11px] font-semibold tracking-[0.5px] text-[#64748b] uppercase">Indicative rate</p>
-                  <p className="text-[20px] font-bold text-[#0b2341]">£XX.XX</p>
+                  <p className="text-[11px] font-semibold tracking-[0.5px] text-[#64748b] uppercase">Online rate</p>
+                  <p className="text-[20px] font-bold text-[#0b2341]">{onlineFareLabel}</p>
                 </div>
-                <span className="rounded-full bg-[#fee2e2] px-2.5 py-1 text-[12px] font-semibold text-[#b91c1c]">15% Promo Eligible</span>
+                <span className="rounded-full bg-[#fee2e2] px-2.5 py-1 text-[12px] font-semibold text-[#b91c1c]">15% Online Discount</span>
               </section>
               <button
                 type="button"
@@ -451,8 +452,8 @@ export default function AvailabilityPage() {
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-[#475569]">Simulated Fleet</dt>
-                    <dd className="font-semibold text-[#0b2341]">{fleet.eligibleVehicleCount} Vehicles assigned</dd>
+                    <dt className="text-[#475569]">Available Fleet</dt>
+                    <dd className="font-semibold text-[#0b2341]">{availableCount} Vehicles available</dd>
                   </div>
                   <div className="flex justify-between gap-3">
                     <dt className="text-[#475569]">Slot Status</dt>
@@ -491,6 +492,39 @@ export default function AvailabilityPage() {
               </button>
               <button type="button" data-testid="back-to-journey-link" onClick={toJourney} className="mx-auto flex cursor-pointer items-center gap-1.5 text-[14px] font-medium text-[#334155] hover:underline">
                 <Icon name="arrowLeft" size={15} /> Back to Journey Details
+              </button>
+            </>
+          )}
+
+          {/* LỖI API */}
+          {status === "ERROR" && (
+            <>
+              <section data-testid="availability-error-card" className="rounded-2xl bg-[#fbe4e4] p-4" role="alert">
+                <div className="flex items-start gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#f6c9c9] text-[#b91c1c]">
+                    <Icon name="alertCircle" size={19} />
+                  </span>
+                  <div>
+                    <h2 className="text-[17px] leading-6 font-bold text-[#b91c1c]">Unable to Check Availability</h2>
+                    <p className="pt-1 text-[14px] leading-5 text-[#334155]">
+                      {errorMessage || "Could not verify fleet availability right now. Please try again or adjust your journey details."}
+                    </p>
+                  </div>
+                </div>
+              </section>
+              <button
+                type="button"
+                data-testid="retry-availability-btn"
+                onClick={() => void runCheck()}
+                className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0284c7] text-[15px] font-semibold text-white hover:bg-[#0369a1]"
+              >
+                <Icon name="repeat" size={16} /> Retry Availability Check
+              </button>
+              <button type="button" data-testid="change-datetime-btn" onClick={toJourney} className={`${CARD} flex h-12 w-full cursor-pointer items-center justify-center gap-2 text-[15px] font-semibold text-[#0b2341]`}>
+                <Icon name="calendar" size={15} /> Change Date or Time
+              </button>
+              <button type="button" data-testid="change-vehicle-btn" onClick={toVehicle} className={`${CARD} flex h-12 w-full cursor-pointer items-center justify-center gap-2 text-[15px] font-semibold text-[#0b2341]`}>
+                <Icon name="sliders" size={15} /> Change Vehicle Size
               </button>
             </>
           )}

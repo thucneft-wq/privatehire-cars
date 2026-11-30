@@ -4,10 +4,13 @@ import express from "express";
 import { pingDatabase } from "./db.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
 import { customerAuthRouter } from "./routes/customerAuth.js";
+import { customerAvailabilityRouter } from "./routes/customerAvailability.js";
 import { customerBookingsRouter } from "./routes/customerBookings.js";
 import { customerEnquiriesRouter } from "./routes/customerEnquiries.js";
+import { customerNotificationsRouter } from "./routes/customerNotifications.js";
 import { staffAuthRouter } from "./routes/staffAuth.js";
 import { staffAvailabilityRouter } from "./routes/staffAvailability.js";
+import { staffBookingsRouter } from "./routes/staffBookings.js";
 import { staffCustomersRouter } from "./routes/staffCustomers.js";
 import { staffDriversRouter } from "./routes/staffDrivers.js";
 import { staffEnquiriesRouter } from "./routes/staffEnquiries.js";
@@ -33,10 +36,13 @@ export function createApp() {
   });
 
   app.use("/api/customer/auth", customerAuthRouter);
+  app.use("/api/customer/availability", customerAvailabilityRouter);
   app.use("/api/customer/bookings", customerBookingsRouter);
   app.use("/api/customer/enquiries", customerEnquiriesRouter);
+  app.use("/api/customer/notifications", customerNotificationsRouter);
   app.use("/api/staff/auth", staffAuthRouter);
   app.use("/api/staff/availability", staffAvailabilityRouter);
+  app.use("/api/staff/bookings", staffBookingsRouter);
   app.use("/api/staff/customers", staffCustomersRouter);
   app.use("/api/staff/drivers", staffDriversRouter);
   app.use("/api/staff/enquiries", staffEnquiriesRouter);

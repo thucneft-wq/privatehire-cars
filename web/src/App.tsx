@@ -17,6 +17,16 @@ import NewCustomerEntryPage from "./pages/NewCustomerEntryPage";
 import InboxPage from "./pages/InboxPage";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
+import VehiclesPage from "./pages/VehiclesPage";
+import AddVehiclePage from "./pages/AddVehiclePage";
+import VehicleDetailPage from "./pages/VehicleDetailPage";
+import DriversPage from "./pages/DriversPage";
+import AddDriverPage from "./pages/AddDriverPage";
+import DriverDetailPage from "./pages/DriverDetailPage";
+import AvailabilityPage from "./pages/AvailabilityPage";
+import BookingsPage from "./pages/BookingsPage";
+import StaffBookingDetailPage from "./pages/StaffBookingDetailPage";
+import StaffBookingPage from "./pages/StaffBookingPage";
 
 // Only bundled into development builds.
 const UiKitPage = import.meta.env.DEV ? lazy(() => import("./pages/UiKitPage")) : null;
@@ -63,6 +73,16 @@ const routes: RouteObject[] = [
           { path: "/enquiries/:id", element: <EnquiryDetailPage /> },
           { path: "/customers", element: <CustomerSearchPage /> },
           { path: "/customers/new", element: <NewCustomerEntryPage /> },
+          { path: "/vehicles", element: <VehiclesPage /> },
+          { path: "/vehicles/new", element: <AddVehiclePage /> },
+          { path: "/vehicles/:id", element: <VehicleDetailPage /> },
+          { path: "/drivers", element: <DriversPage /> },
+          { path: "/drivers/new", element: <AddDriverPage /> },
+          { path: "/drivers/:id", element: <DriverDetailPage /> },
+          { path: "/availability", element: <AvailabilityPage /> },
+          { path: "/bookings", element: <BookingsPage /> },
+          { path: "/bookings/new", element: <StaffBookingPage /> },
+          { path: "/bookings/:ref", element: <StaffBookingDetailPage /> },
           { path: "*", element: <FallbackRoute /> },
         ],
       },

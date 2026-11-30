@@ -1,5 +1,6 @@
-// Login sessions: a signed JWT ({ sub, kind }) stored in an httpOnly cookie.
+// Login sessions: a signed JWT ({ sub, kind, sid }) stored in an httpOnly cookie.
 // Staff and customers use separate cookies, so one kind of session can never act as the other.
+import { randomUUID } from "node:crypto";
 import type { CookieOptions, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
@@ -15,6 +16,17 @@ interface SessionPayload {
   kind: SessionKind;
   sub: string;
   iat: number;
+  sid?: string;
+}
+
+const sessionKeys = new WeakMap<Date, string>();
+
+/**
+ * Returns the unique per-login session key bound to a request's issuedAt Date,
+ * falling back to epoch milliseconds for synthetic unit-test Dates.
+ */
+export function getSessionKey(issuedAt: Date): string {
+  return sessionKeys.get(issuedAt) ?? String(issuedAt.getTime());
 }
 
 const cookieOptions = (): CookieOptions => ({
@@ -26,7 +38,7 @@ const cookieOptions = (): CookieOptions => ({
 });
 
 export function startSession(res: Response, kind: SessionKind, id: number): Date {
-  const token = jwt.sign({ kind }, config.jwtSecret, {
+  const token = jwt.sign({ kind, sid: randomUUID() }, config.jwtSecret, {
     subject: String(id),
     expiresIn: Math.round(config.sessionHours * 3600),
   });
@@ -46,7 +58,11 @@ export function readSession(req: Request, kind: SessionKind): { id: number; issu
     const payload = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] }) as Partial<SessionPayload>;
     const id = Number(payload.sub);
     if (payload.kind !== kind || !Number.isInteger(id) || id <= 0 || typeof payload.iat !== "number") return null;
-    return { id, issuedAt: new Date(payload.iat * 1000) };
+    const issuedAt = new Date(payload.iat * 1000);
+    if (typeof payload.sid === "string" && payload.sid) {
+      sessionKeys.set(issuedAt, payload.sid);
+    }
+    return { id, issuedAt };
   } catch {
     return null;
   }

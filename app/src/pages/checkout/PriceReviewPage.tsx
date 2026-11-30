@@ -3,12 +3,13 @@
 // Giá lấy từ server (getBooking). Nếu khách vừa đổi địa điểm (từ màn Edit Journey) thì hiện bản "Parameters Changed" (08).
 // =============================================================
 import { useEffect, useState } from "react";
-import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import MobileFrame from "../../components/MobileFrame";
 import Icon from "../../components/Icon";
 import { CARD, CheckoutHeader, Chip, FareRow, Stepper, splitPlace } from "../../components/checkout/CheckoutUi";
+import HoldCountdownBanner from "../../components/checkout/HoldCountdownBanner";
 import { getCurrentUser } from "../../services/auth";
-import { formatUkDateTime, getBooking, type CheckoutBooking } from "../../services/support";
+import { applyBookingVoucher, formatUkDateTime, getBooking, type CheckoutBooking } from "../../services/support";
 import { formatGbp } from "../../data/pricing";
 
 // Quote shown last time, to tell "parameters changed" apart from a first look at the price.
@@ -46,9 +47,16 @@ const STEPS_PRICE = ["1. Route", "2. Vehicle", "3. Review", "4. Pay"];
 export default function PriceReviewPage() {
   const { ref = "" } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const navEdited = (location.state as { editedDestination?: boolean; previousTotalPence?: number } | null) ?? null;
   const user = getCurrentUser();
   const [state, setState] = useState<State>({ status: "loading" });
   const [agreed, setAgreed] = useState(false);
+  const [holdExpired, setHoldExpired] = useState(false);
+  const [voucherInput, setVoucherInput] = useState("");
+  const [voucherBusy, setVoucherBusy] = useState(false);
+  const [voucherError, setVoucherError] = useState("");
+  const [voucherSuccess, setVoucherSuccess] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -99,7 +107,9 @@ export default function PriceReviewPage() {
   if (booking.status === "PAID") return <Navigate to={`/checkout/${booking.bookingRef}/success`} replace />;
 
   const { fare } = booking;
-  const updated = previous !== null && (previous.totalPence !== fare.totalPence || previous.destination !== booking.destination);
+  const updated =
+    Boolean(navEdited?.editedDestination) ||
+    (previous !== null && (previous.totalPence !== fare.totalPence || previous.destination !== booking.destination));
   const [pickupName, pickupArea] = splitPlace(booking.pickupLocation);
   const [destName, destArea] = splitPlace(booking.destination);
 
@@ -111,6 +121,11 @@ export default function PriceReviewPage() {
       </div>
 
       <main className="flex flex-1 flex-col gap-4 px-5 pb-8" data-testid="price-review-page">
+        <HoldCountdownBanner
+          booking={booking}
+          onExpiredChange={setHoldExpired}
+          onBookingUpdated={(updated) => setState((prev) => (prev.status === "ready" ? { ...prev, booking: updated } : prev))}
+        />
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-[26px] leading-8 font-bold text-[#0b2341]">Price Review</h1>
@@ -187,12 +202,33 @@ export default function PriceReviewPage() {
 
           <div className="mt-3 flex flex-col gap-2.5">
             {updated && previous && <FareRow label="Previous Total (Reference)" value={formatGbp(previous.totalPence)} tone="struck" />}
+            {fare.pricingModel === "DISTANCE_V2" && (
+              <>
+                {booking.estimatedDistanceMiles != null && (
+                  <FareRow label="Estimated Journey Distance" value={`${booking.estimatedDistanceMiles} miles (approx.)`} />
+                )}
+                {fare.baseFarePence != null && <FareRow label="Base Fare" value={formatGbp(fare.baseFarePence)} />}
+                {fare.distanceChargePence != null && (
+                  <FareRow label="Distance Charge" value={formatGbp(fare.distanceChargePence)} />
+                )}
+                {(fare.minimumFareAdjustmentPence ?? 0) > 0 && (
+                  <FareRow label="Minimum Fare Adjustment" value={formatGbp(fare.minimumFareAdjustmentPence!)} />
+                )}
+              </>
+            )}
             {updated ? (
-              <FareRow label="New Original Fare" value={formatGbp(fare.basePence)} />
+              <FareRow label="Subtotal Before Discounts" value={formatGbp(fare.basePence)} />
             ) : (
-              <FareRow label="Original Standard Fare" value={formatGbp(fare.basePence)} tone="struck" />
+              <FareRow label="Subtotal Before Discounts" value={formatGbp(fare.basePence)} tone="struck" />
             )}
             <FareRow label={<span data-testid="discount-label">Online Booking Discount (15%)</span>} value={`-${formatGbp(fare.discountPence)}`} tone="discount" />
+            {(fare.voucherDiscountPence ?? 0) > 0 && (
+              <FareRow
+                label={<span data-testid="voucher-discount-label">Loyalty Voucher ({fare.voucherCode} · 10%)</span>}
+                value={`-${formatGbp(fare.voucherDiscountPence ?? 0)}`}
+                tone="discount"
+              />
+            )}
           </div>
 
           <div className="mt-3 rounded-xl bg-[#e8f1fd] p-4">
@@ -207,9 +243,93 @@ export default function PriceReviewPage() {
             </div>
             <p className="mt-2 flex items-center gap-1.5 text-[12px] font-semibold text-[#0369a1]">
               <Icon name="check" size={13} />
-              {updated ? `Total savings: you save ${formatGbp(fare.discountPence)}` : `Brilliant! You save ${formatGbp(fare.discountPence)} on this journey`}
+              {(() => {
+                const totalSaved = fare.discountPence + (fare.voucherDiscountPence ?? 0);
+                return updated
+                  ? `Total savings: you save ${formatGbp(totalSaved)}`
+                  : `Brilliant! You save ${formatGbp(totalSaved)} on this journey`;
+              })()}
             </p>
           </div>
+        </section>
+
+        {/* Simulated Loyalty Voucher (Task 12D Part B) */}
+        <section className={`${CARD} p-4`} aria-label="Simulated Loyalty Voucher">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[13px] font-bold tracking-[0.5px] text-[#0b2341] uppercase">Loyalty Voucher (Optional)</h2>
+            <Chip>SIMULATED</Chip>
+          </div>
+          <p className="pt-1 text-[12px] text-[#475569]">
+            Demo prototype extension: enter <strong className="font-mono">LOYAL10</strong> for an additional 10% off after online discount.
+          </p>
+          <div className="mt-2.5 flex gap-2">
+            <input
+              type="text"
+              data-testid="voucher-input"
+              value={voucherInput}
+              onChange={(e) => {
+                setVoucherInput(e.target.value);
+                if (voucherError) setVoucherError("");
+              }}
+              placeholder={fare.voucherCode ?? "Enter code (e.g. LOYAL10)"}
+              disabled={voucherBusy || holdExpired}
+              className="h-10 flex-1 rounded-xl border border-[#cbd5e1] px-3 text-[14px] text-[#0b2341] uppercase outline-none focus:border-[#0284c7]"
+            />
+            <button
+              type="button"
+              data-testid="apply-voucher-btn"
+              disabled={voucherBusy || holdExpired || !voucherInput.trim()}
+              onClick={async () => {
+                setVoucherBusy(true);
+                setVoucherError("");
+                setVoucherSuccess("");
+                const res = await applyBookingVoucher(booking.bookingRef, voucherInput.trim());
+                setVoucherBusy(false);
+                if (res.ok) {
+                  setState((prev) => (prev.status === "ready" ? { ...prev, booking: res.data.booking } : prev));
+                  setVoucherSuccess("LOYAL10 applied (10% simulated loyalty discount).");
+                } else {
+                  setVoucherError(res.message);
+                }
+              }}
+              className="h-10 cursor-pointer rounded-xl bg-[#0284c7] px-4 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#cbd5e1]"
+            >
+              Apply
+            </button>
+            {fare.voucherCode && (
+              <button
+                type="button"
+                data-testid="remove-voucher-btn"
+                disabled={voucherBusy || holdExpired}
+                onClick={async () => {
+                  setVoucherBusy(true);
+                  setVoucherError("");
+                  setVoucherSuccess("");
+                  const res = await applyBookingVoucher(booking.bookingRef, null);
+                  setVoucherBusy(false);
+                  if (res.ok) {
+                    setVoucherInput("");
+                    setState((prev) => (prev.status === "ready" ? { ...prev, booking: res.data.booking } : prev));
+                  } else {
+                    setVoucherError(res.message);
+                  }
+                }}
+                className="h-10 cursor-pointer rounded-xl border border-[#cbd5e1] px-3 text-[13px] font-semibold text-[#0b2341]"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          {voucherError && (
+            <p role="alert" data-testid="voucher-error" className="mt-2 text-[12px] font-semibold text-[#dc2626]">
+              {voucherError}
+            </p>
+          )}
+          {voucherSuccess && (
+            <p data-testid="voucher-success" className="mt-2 text-[12px] font-semibold text-[#15803d]">
+              {voucherSuccess}
+            </p>
+          )}
         </section>
 
         <label className={`${CARD} flex cursor-pointer items-start gap-3 p-4 text-[13px] leading-5 text-[#334155]`}>
@@ -229,7 +349,7 @@ export default function PriceReviewPage() {
         <button
           type="button"
           data-testid="continue-to-payment"
-          disabled={!agreed}
+          disabled={!agreed || holdExpired}
           onClick={() => navigate(`/checkout/${booking.bookingRef}/notify`)}
           className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0284c7] text-[15px] font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#e2e8f0] disabled:text-[#94a3b8]"
         >

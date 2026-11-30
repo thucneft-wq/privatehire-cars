@@ -3,7 +3,7 @@
 // Hiện sau khi thanh toán thành công (đọc lại từ server, nên tải lại trang vẫn đúng).
 // =============================================================
 import { useEffect, useState } from "react";
-import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 import MobileFrame from "../../components/MobileFrame";
 import Icon from "../../components/Icon";
 import { CARD, CheckoutHeader, Chip } from "../../components/checkout/CheckoutUi";
@@ -11,13 +11,13 @@ import { getCurrentUser } from "../../services/auth";
 import { formatUkDateTime, getBooking, ukZoneName, type CheckoutBooking } from "../../services/support";
 import { formatGbp } from "../../data/pricing";
 import { useBooking } from "../../context/BookingContext";
+import { PAYMENT_METHOD_LABELS } from "../../validation/checkoutValidation";
 
 type State = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; booking: CheckoutBooking };
 
 export default function PaymentSuccessPage() {
   const { ref = "" } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
   const { clearBooking } = useBooking();
   const user = getCurrentUser();
   const [state, setState] = useState<State>({ status: "loading" });
@@ -60,8 +60,23 @@ export default function PaymentSuccessPage() {
   // Not paid yet → go back to the price review.
   if (booking.status !== "PAID") return <Navigate to={`/checkout/${booking.bookingRef}/price`} replace />;
 
-  const emailSent = (location.state as { emailSent?: boolean } | null)?.emailSent !== false;
   const { fare } = booking;
+  const emailStatus = booking.emailConfirmationStatus ?? "PENDING";
+  const emailProvider = booking.emailConfirmationProvider ?? null;
+  const emailChip =
+    emailStatus === "SENT"
+      ? emailProvider === "MOCK"
+        ? { tone: "blue" as const, label: "SENT (SIMULATED)" }
+        : emailProvider === "SMTP" || emailProvider === "EMAILJS"
+          ? { tone: "green" as const, label: "SENT" }
+          : { tone: "blue" as const, label: "SENT (LEGACY)" }
+      : emailStatus === "SKIPPED_TEST_DOMAIN"
+        ? { tone: "blue" as const, label: "SKIPPED (TEST DOMAIN)" }
+        : emailStatus === "FAILED"
+          ? { tone: "red" as const, label: "FAILED" }
+          : { tone: "blue" as const, label: "PENDING" };
+
+  const smsScheduled = booking.notificationMethod === "SMS" || booking.smsArrivalStatus === "SCHEDULED_SIMULATED";
 
   return (
     <MobileFrame>
@@ -103,24 +118,29 @@ export default function PaymentSuccessPage() {
               <dd className="text-[#0b2341]">{booking.paidAt ? `${formatUkDateTime(booking.paidAt)} ${ukZoneName(booking.paidAt)}` : "—"}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-[#64748b]">Card</dt>
-              <dd className="text-[#0b2341]">Card ending •••• {booking.cardLast4 ?? "????"}</dd>
+              <dt className="text-[#64748b]">Payment Method</dt>
+              <dd data-testid="payment-method-label" className="text-[#0b2341]">
+                {booking.paymentMethod ? PAYMENT_METHOD_LABELS[booking.paymentMethod] : "Card"}
+                {booking.cardLast4 ? ` •••• ${booking.cardLast4}` : ""}
+              </dd>
             </div>
           </dl>
 
           <div className="mt-4 flex flex-col gap-2">
-            <div className="flex items-center justify-between rounded-lg bg-[#f8fafc] px-3 py-2.5 text-[13px]">
+            <div data-testid="email-confirmation-row" className="flex items-center justify-between rounded-lg bg-[#f8fafc] px-3 py-2.5 text-[13px]">
               <span className="flex items-center gap-2 text-[#334155]">
-                <Icon name="mail" size={14} /> Payment reference sent to email
+                <Icon name="mail" size={14} /> Confirmation email{booking.notifyEmail ? ` (${booking.notifyEmail})` : ""}
               </span>
-              <Chip tone={emailSent ? "green" : "red"}>{emailSent ? "SENT" : "PENDING"}</Chip>
+              <Chip tone={emailChip.tone}>{emailChip.label}</Chip>
             </div>
-            {/* shortcut: SMS is not really sent in this prototype; the row is shown as drawn. */}
-            <div className="flex items-center justify-between rounded-lg bg-[#f8fafc] px-3 py-2.5 text-[13px]">
+            <div data-testid="sms-arrival-row" className="flex items-center justify-between gap-2 rounded-lg bg-[#f8fafc] px-3 py-2.5 text-[13px]">
               <span className="flex items-center gap-2 text-[#334155]">
-                <Icon name="message" size={14} /> Journey detail sent to SMS
+                <Icon name="message" size={14} />{" "}
+                {smsScheduled
+                  ? `Pre-arrival SMS (10–15 min before pickup${booking.notifyPhone ? ` to ${booking.notifyPhone}` : ""})`
+                  : "Pre-arrival SMS alerts"}
               </span>
-              <Chip tone="green">SENT</Chip>
+              <Chip tone={smsScheduled ? "blue" : "blue"}>{smsScheduled ? "SCHEDULED (SIMULATED)" : "NOT SELECTED"}</Chip>
             </div>
           </div>
 
@@ -134,12 +154,22 @@ export default function PaymentSuccessPage() {
           </button>
         </section>
 
-        <section className={`${CARD} flex items-center gap-3 p-4`}>
+        <section className={`${CARD} flex items-center gap-3 p-4`} data-testid="confirmed-vehicle-card">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#e0f2fe] text-[#0369a1]">
             <Icon name="car" size={18} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[14px] font-semibold text-[#0b2341]">{booking.vehicleSize}</p>
+            <p className="text-[14px] font-semibold text-[#0b2341]">
+              {booking.vehicleSize}
+              {booking.assignedVehicle
+                ? ` · ${booking.assignedVehicle.colour} ${booking.assignedVehicle.make} ${booking.assignedVehicle.model}`
+                : ""}
+            </p>
+            {booking.assignedVehicle && (
+              <p data-testid="assigned-vehicle-reg" className="text-[12px] font-semibold text-[#0284c7]">
+                Reg: {booking.assignedVehicle.registrationNumber}
+              </p>
+            )}
             <p className="truncate text-[12px] text-[#64748b]">
               {booking.pickupLocation} → {booking.destination}
             </p>

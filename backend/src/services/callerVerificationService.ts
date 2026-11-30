@@ -13,11 +13,29 @@ import {
   validateCallerOtp,
 } from "../validation/callerOtp.js";
 import { normalizeSearchPhone, validateSearchPhone } from "../validation/customerSearch.js";
+import { getSessionKey } from "./session.js";
+
+let sessionTokenColReady: Promise<unknown> | null = null;
+const ensureCallerSessionTokenColumn = () =>
+  (sessionTokenColReady ??= (async () => {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'caller_verifications' AND COLUMN_NAME = 'session_token_id'",
+    );
+    if (Number(rows[0].n) === 0) {
+      await pool.query(
+        "ALTER TABLE caller_verifications ADD COLUMN session_token_id VARCHAR(64) NOT NULL DEFAULT '' AFTER session_iat_ms",
+      );
+    }
+  })().catch((err) => {
+    sessionTokenColReady = null;
+    throw err;
+  }));
 
 export interface CallerVerificationGrant {
   staffId: number;
   customerId: number;
   sessionIssuedAtMs: number;
+  sessionKey: string;
   verifiedAt: Date;
 }
 
@@ -36,7 +54,7 @@ export class InMemoryCallerVerificationStore implements CallerVerificationStore 
   async hasVerifiedCaller(staffId: number, customerId: number, sessionIssuedAt: Date): Promise<boolean> {
     const grant = this.grants.get(staffId);
     if (!grant) return false;
-    return grant.customerId === customerId && grant.sessionIssuedAtMs === sessionIssuedAt.getTime();
+    return grant.customerId === customerId && grant.sessionKey === getSessionKey(sessionIssuedAt);
   }
 
   async grantVerification(staffId: number, customerId: number, sessionIssuedAt: Date): Promise<void> {
@@ -44,6 +62,7 @@ export class InMemoryCallerVerificationStore implements CallerVerificationStore 
       staffId,
       customerId,
       sessionIssuedAtMs: sessionIssuedAt.getTime(),
+      sessionKey: getSessionKey(sessionIssuedAt),
       verifiedAt: new Date(),
     });
   }
@@ -58,6 +77,7 @@ interface CallerVerificationRow extends RowDataPacket {
   customer_id: number | null;
   phone_normalized: string;
   session_iat_ms: number | string;
+  session_token_id: string;
   code_hash: string | null;
   expires_at: Date | null;
   attempts: number;
@@ -68,29 +88,32 @@ interface CallerVerificationRow extends RowDataPacket {
 
 export class MySqlCallerVerificationStore implements CallerVerificationStore {
   async hasVerifiedCaller(staffId: number, customerId: number, sessionIssuedAt: Date): Promise<boolean> {
+    await ensureCallerSessionTokenColumn();
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT 1 FROM caller_verifications
-       WHERE staff_id = ? AND customer_id = ? AND session_iat_ms = ? AND verified_at IS NOT NULL
+       WHERE staff_id = ? AND customer_id = ? AND session_iat_ms = ? AND session_token_id = ? AND verified_at IS NOT NULL
        LIMIT 1`,
-      [staffId, customerId, sessionIssuedAt.getTime()],
+      [staffId, customerId, sessionIssuedAt.getTime(), getSessionKey(sessionIssuedAt)],
     );
     return rows.length > 0;
   }
 
   async grantVerification(staffId: number, customerId: number, sessionIssuedAt: Date): Promise<void> {
+    await ensureCallerSessionTokenColumn();
     await pool.execute(
       `INSERT INTO caller_verifications
-         (staff_id, customer_id, phone_normalized, session_iat_ms, code_hash, expires_at, attempts, invalidated_at, verified_at)
-       VALUES (?, ?, '', ?, NULL, NULL, 0, NULL, UTC_TIMESTAMP())
+         (staff_id, customer_id, phone_normalized, session_iat_ms, session_token_id, code_hash, expires_at, attempts, invalidated_at, verified_at)
+       VALUES (?, ?, '', ?, ?, NULL, NULL, 0, NULL, UTC_TIMESTAMP())
        ON DUPLICATE KEY UPDATE
          customer_id = VALUES(customer_id),
          session_iat_ms = VALUES(session_iat_ms),
+         session_token_id = VALUES(session_token_id),
          code_hash = NULL,
          expires_at = NULL,
          attempts = 0,
          invalidated_at = NULL,
          verified_at = VALUES(verified_at)`,
-      [staffId, customerId, sessionIssuedAt.getTime()],
+      [staffId, customerId, sessionIssuedAt.getTime(), getSessionKey(sessionIssuedAt)],
     );
   }
 
@@ -142,14 +165,16 @@ async function upsertPendingOtp(params: {
   sessionIssuedAt: Date;
   code: string;
 }): Promise<void> {
+  await ensureCallerSessionTokenColumn();
   await pool.execute(
     `INSERT INTO caller_verifications
-       (staff_id, customer_id, phone_normalized, session_iat_ms, code_hash, expires_at, attempts, invalidated_at, verified_at)
-     VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, 0, NULL, NULL)
+       (staff_id, customer_id, phone_normalized, session_iat_ms, session_token_id, code_hash, expires_at, attempts, invalidated_at, verified_at)
+     VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, 0, NULL, NULL)
      ON DUPLICATE KEY UPDATE
        customer_id = VALUES(customer_id),
        phone_normalized = VALUES(phone_normalized),
        session_iat_ms = VALUES(session_iat_ms),
+       session_token_id = VALUES(session_token_id),
        code_hash = VALUES(code_hash),
        expires_at = VALUES(expires_at),
        attempts = 0,
@@ -160,6 +185,7 @@ async function upsertPendingOtp(params: {
       params.customerId,
       params.phoneNormalized,
       params.sessionIssuedAt.getTime(),
+      getSessionKey(params.sessionIssuedAt),
       hashCallerOtp(params.code),
       CALLER_OTP_TTL_MINUTES,
     ],
@@ -177,8 +203,9 @@ async function verifyPendingOtp(params: {
   if (otpError) throw validationError({ code: otpError }, otpError);
   const code = normalizeCallerOtp(params.rawCode);
 
+  await ensureCallerSessionTokenColumn();
   const [rows] = await pool.execute<CallerVerificationRow[]>(
-    `SELECT staff_id, customer_id, phone_normalized, session_iat_ms, code_hash, expires_at, attempts,
+    `SELECT staff_id, customer_id, phone_normalized, session_iat_ms, session_token_id, code_hash, expires_at, attempts,
             invalidated_at, verified_at,
             IF(expires_at IS NULL OR expires_at <= UTC_TIMESTAMP(), 1, 0) AS is_expired
      FROM caller_verifications
@@ -191,7 +218,9 @@ async function verifyPendingOtp(params: {
     throw new AppError("CALLER_OTP_INVALID", CALLER_OTP_MESSAGES.invalidated);
   }
 
-  const sameSession = Number(row.session_iat_ms) === params.sessionIssuedAt.getTime();
+  const sameSession =
+    Number(row.session_iat_ms) === params.sessionIssuedAt.getTime() &&
+    row.session_token_id === getSessionKey(params.sessionIssuedAt);
   const sameCustomer = row.customer_id === params.customerId;
   const samePhone = !params.phoneNormalized || row.phone_normalized === params.phoneNormalized;
   if (!sameSession || !sameCustomer || !samePhone || row.invalidated_at !== null || !row.code_hash) {
@@ -343,11 +372,12 @@ export async function beginVerifiedNewCustomerCreation(
   if (phoneErr) throw validationError({ phone: phoneErr }, phoneErr);
   const normalized = normalizeSearchPhone(rawPhone);
 
+  await ensureCallerSessionTokenColumn();
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT 1 FROM caller_verifications
-     WHERE staff_id = ? AND customer_id IS NULL AND phone_normalized = ? AND session_iat_ms = ? AND verified_at IS NOT NULL
+     WHERE staff_id = ? AND customer_id IS NULL AND phone_normalized = ? AND session_iat_ms = ? AND session_token_id = ? AND verified_at IS NOT NULL
      LIMIT 1`,
-    [staffId, normalized, sessionIssuedAt.getTime()],
+    [staffId, normalized, sessionIssuedAt.getTime(), getSessionKey(sessionIssuedAt)],
   );
   if (rows.length === 0) {
     throw new AppError(
@@ -367,11 +397,12 @@ export async function getVerifiedNewCustomerEntry(
   staffId: number,
   sessionIssuedAt: Date,
 ): Promise<{ allowed: true; phoneNormalized: string; entryMode: "STAFF_ASSISTED_REGISTRATION_ENTRY"; message: string }> {
+  await ensureCallerSessionTokenColumn();
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT phone_normalized FROM caller_verifications
-     WHERE staff_id = ? AND customer_id IS NULL AND session_iat_ms = ? AND verified_at IS NOT NULL
+     WHERE staff_id = ? AND customer_id IS NULL AND session_iat_ms = ? AND session_token_id = ? AND verified_at IS NOT NULL
      LIMIT 1`,
-    [staffId, sessionIssuedAt.getTime()],
+    [staffId, sessionIssuedAt.getTime(), getSessionKey(sessionIssuedAt)],
   );
   const row = rows[0] as { phone_normalized: string } | undefined;
   if (!row) {

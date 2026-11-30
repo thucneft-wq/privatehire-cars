@@ -51,4 +51,10 @@ export const customersApi = {
   getNewCustomerEntry() {
     return api<NewCustomerBeginResponse>("/staff/customers/new/entry");
   },
+  createVerifiedCustomer(body: { fullName: string; email: string; homeAddress?: string }) {
+    return api<{ customer: VerifiedCustomerProfile }>("/staff/customers/new", {
+      method: "POST",
+      body,
+    });
+  },
 };

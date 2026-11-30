@@ -1,7 +1,7 @@
 // Shared validation and normalization for SCRUM-60 (Vehicles), SCRUM-61 (Drivers), and SCRUM-26 (Availability).
 import { z } from "zod";
 import { normalizeSearchPhone, validateSearchPhone } from "./customerSearch.js";
-import { VEHICLES } from "./bookings.js";
+import { isValidCalendarDate, isValidLondonLocalDateTime, londonToUtc, VEHICLES } from "./bookings.js";
 
 export type ResourceStatus = "ACTIVE" | "INACTIVE";
 export type VehicleCategory = "standard" | "seven-seater";
@@ -66,10 +66,28 @@ export const AvailabilityQuery = z
       .int("Passenger count must be a positive whole number.")
       .min(1, "Passenger count must be at least 1."),
     vehicleSize: z.enum(["standard", "seven-seater"]).optional(),
+    pickupLocation: z.string().trim().max(255).optional(),
+    destination: z.string().trim().max(255).optional(),
+    pickupLat: z.coerce.number().finite().min(-90).max(90).optional(),
+    pickupLng: z.coerce.number().finite().min(-180).max(180).optional(),
+    destinationLat: z.coerce.number().finite().min(-90).max(90).optional(),
+    destinationLng: z.coerce.number().finite().min(-180).max(180).optional(),
   })
   .superRefine((q, ctx) => {
-    if (new Date(`${q.journeyDate}T00:00:00Z`).toISOString().slice(0, 10) !== q.journeyDate) {
+    if (!isValidCalendarDate(q.journeyDate)) {
       ctx.addIssue({ code: "custom", path: ["journeyDate"], message: "Invalid calendar date." });
+    } else if (!isValidLondonLocalDateTime(q.journeyDate, q.journeyTime)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["journeyTime"],
+        message: "That time does not exist in UK time (clocks spring forward).",
+      });
+    } else if (londonToUtc(q.journeyDate, q.journeyTime).getTime() <= Date.now()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["journeyTime"],
+        message: "Journey date and time must be in the future (UK time).",
+      });
     }
     if (q.vehicleSize && q.passengerCount > VEHICLES[q.vehicleSize].maxPassengers) {
       ctx.addIssue({
@@ -80,3 +98,49 @@ export const AvailabilityQuery = z
     }
   });
 export type AvailabilityQuery = z.infer<typeof AvailabilityQuery>;
+
+export const CustomerAvailabilityQuery = z
+  .object({
+    journeyDate: z
+      .string()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Journey date must be YYYY-MM-DD."),
+    journeyTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Journey time must be HH:mm (24-hour UK time)."),
+    passengerCount: z.coerce
+      .number()
+      .int("Passenger count must be a positive whole number.")
+      .min(1, "Passenger count must be at least 1."),
+    vehicleSize: z.enum(["standard", "seven-seater"]),
+    pickupLocation: z.string().trim().max(255).optional(),
+    destination: z.string().trim().max(255).optional(),
+    pickupLat: z.coerce.number().finite().min(-90).max(90).optional(),
+    pickupLng: z.coerce.number().finite().min(-180).max(180).optional(),
+    destinationLat: z.coerce.number().finite().min(-90).max(90).optional(),
+    destinationLng: z.coerce.number().finite().min(-180).max(180).optional(),
+  })
+  .superRefine((q, ctx) => {
+    if (!isValidCalendarDate(q.journeyDate)) {
+      ctx.addIssue({ code: "custom", path: ["journeyDate"], message: "Invalid calendar date." });
+    } else if (!isValidLondonLocalDateTime(q.journeyDate, q.journeyTime)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["journeyTime"],
+        message: "That time does not exist in UK time (clocks spring forward).",
+      });
+    } else if (londonToUtc(q.journeyDate, q.journeyTime).getTime() <= Date.now()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["journeyTime"],
+        message: "Journey date and time must be in the future (UK time).",
+      });
+    }
+    if (q.passengerCount > VEHICLES[q.vehicleSize].maxPassengers) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["passengerCount"],
+        message: `${VEHICLES[q.vehicleSize].label} allows up to ${VEHICLES[q.vehicleSize].maxPassengers} passengers.`,
+      });
+    }
+  });
+export type CustomerAvailabilityQuery = z.infer<typeof CustomerAvailabilityQuery>;

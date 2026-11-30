@@ -17,6 +17,29 @@ export type DeliveryOutcome = { sent: boolean; response: ResponseDto; enquiry: E
 
 export const SEND_FAILED_MESSAGE = "Email could not be sent. Your response was saved as Failed — you can retry.";
 
+let enquiryResponseColumnsReady: Promise<void> | null = null;
+export function ensureEnquiryResponseColumns(): Promise<void> {
+  if (enquiryResponseColumnsReady) return enquiryResponseColumnsReady;
+  return (enquiryResponseColumnsReady = (async () => {
+    const [provRows] = await pool.query<RowDataPacket[]>(
+      "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'enquiry_responses' AND COLUMN_NAME = 'provider'",
+    );
+    const colType = String(provRows[0]?.COLUMN_TYPE ?? "");
+    if (colType && !colType.includes("'SMTP'")) {
+      await pool.query("ALTER TABLE enquiry_responses MODIFY COLUMN provider ENUM('EMAILJS','SMTP','MOCK') NOT NULL");
+    }
+    const [readRows] = await pool.query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'enquiry_responses' AND COLUMN_NAME = 'customer_read_at'",
+    );
+    if (Number(readRows[0]?.n ?? 0) === 0) {
+      await pool.query("ALTER TABLE enquiry_responses ADD COLUMN customer_read_at DATETIME NULL AFTER sent_at");
+    }
+  })().catch((err) => {
+    enquiryResponseColumnsReady = null;
+    throw err;
+  }));
+}
+
 async function loadResponse(id: number): Promise<ResponseDto | null> {
   const [rows] = await pool.execute<RowDataPacket[]>(`${RESPONSE_SELECT} WHERE r.id = ?`, [id]);
   return rows[0] ? toResponse(rows[0]) : null;
@@ -31,7 +54,9 @@ async function outcomeFor(responseId: number): Promise<DeliveryOutcome> {
 // Steps 4–6 for one response record (already marked PENDING).
 async function deliver(responseId: number): Promise<DeliveryOutcome> {
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT r.subject, r.body, r.enquiry_id, c.full_name, c.email
+    `SELECT r.subject, r.body, r.enquiry_id, c.full_name, c.email,
+            e.type AS enquiry_type, e.category AS enquiry_category,
+            e.message AS enquiry_message, e.status AS enquiry_status
      FROM enquiry_responses r JOIN enquiries e ON e.id = r.enquiry_id JOIN customers c ON c.id = e.customer_id
      WHERE r.id = ?`,
     [responseId],
@@ -39,12 +64,27 @@ async function deliver(responseId: number): Promise<DeliveryOutcome> {
   const row = rows[0];
   await pool.execute("UPDATE enquiry_responses SET attempt_count = attempt_count + 1 WHERE id = ?", [responseId]);
 
+  const code = enquiryCode(row.enquiry_id);
+  const category = String(row.enquiry_category || (row.enquiry_type === "TRIP" ? "Trip Enquiry" : "General Enquiry"));
+  const effectiveStatus = row.enquiry_status === "AWAITING" ? "RESOLVED" : String(row.enquiry_status);
+  const formattedBody = [
+    String(row.body),
+    "",
+    "---",
+    `Enquiry Reference: ${code}`,
+    `Category: ${category}`,
+    `Current Status: ${effectiveStatus}`,
+    "",
+    "Original Enquiry:",
+    String(row.enquiry_message ?? ""),
+  ].join("\n");
+
   const result = await sendEmail({
     customerEmail: row.email,
     customerName: row.full_name,
     subject: row.subject,
-    body: row.body,
-    enquiryCode: enquiryCode(row.enquiry_id),
+    body: formattedBody,
+    enquiryCode: code,
   });
 
   if (!result.ok) {
@@ -108,6 +148,7 @@ export async function sendResponse(
   // 1. validate
   const errors = validateReply(input);
   if (Object.keys(errors).length > 0) throw validationError(errors);
+  await ensureEnquiryResponseColumns();
 
   const [rows] = await pool.execute<RowDataPacket[]>(
     "SELECT c.email FROM enquiries e JOIN customers c ON c.id = e.customer_id WHERE e.id = ?",
@@ -156,6 +197,7 @@ export async function sendResponse(
 }
 
 export async function retryResponse(responseId: number): Promise<DeliveryOutcome> {
+  await ensureEnquiryResponseColumns();
   // Claim the record atomically so two retries cannot send twice. Current email settings are applied.
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT r.send_status, c.email FROM enquiry_responses r

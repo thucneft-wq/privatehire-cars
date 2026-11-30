@@ -6,12 +6,14 @@ import { validateCallerOtp } from "../../../backend/src/validation/callerOtp";
 import { validateSearchPhone } from "../../../backend/src/validation/customerSearch";
 import { ApiError } from "../api/client";
 import { customersApi } from "../api/customers";
+import { staffBookingsApi } from "../api/fleet";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { TextField } from "../components/ui/Field";
 import { Icon } from "../components/ui/Icon";
 import { Spinner } from "../components/ui/Spinner";
+import { useToast } from "../components/ui/Toast";
 import { formatDateTime, UK_TIME_ZONE } from "../lib/format";
 import type {
   CustomerSearchCandidate,
@@ -23,6 +25,9 @@ import type {
 
 export default function CustomerSearchPage() {
   const navigate = useNavigate();
+  const showToast = useToast();
+  const [completingRef, setCompletingRef] = useState<string | null>(null);
+  const [completeError, setCompleteError] = useState("");
   const [phone, setPhone] = useState("");
   const [searchedPhone, setSearchedPhone] = useState("");
   const [fieldError, setFieldError] = useState("");
@@ -42,6 +47,9 @@ export default function CustomerSearchPage() {
   const [bookings, setBookings] = useState<StaffCustomerBooking[] | null>(null);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState("");
+  const [recordingPaymentRef, setRecordingPaymentRef] = useState<string | null>(null);
+  const [sendingArrivalRef, setSendingArrivalRef] = useState<string | null>(null);
+  const [arrivalNotice, setArrivalNotice] = useState("");
 
   // New-customer verification entry state (AC5)
   const [newOtpChallenge, setNewOtpChallenge] = useState<SimulatedOtpResponse | null>(null);
@@ -446,9 +454,14 @@ export default function CustomerSearchPage() {
           <Card
             title="Protected Customer Account"
             actions={
-              <Button variant="secondary" loading={clearing} loadingText="Clearing…" onClick={() => void handleClearSelection()}>
-                Switch customer
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={() => navigate(`/bookings/new?customerId=${verifiedProfile.id}`)}>
+                  Create Staff Booking
+                </Button>
+                <Button variant="secondary" loading={clearing} loadingText="Clearing…" onClick={() => void handleClearSelection()}>
+                  Switch customer
+                </Button>
+              </div>
             }
           >
             <dl className="grid gap-3 sm:grid-cols-2">
@@ -492,26 +505,172 @@ export default function CustomerSearchPage() {
                 This customer has no bookings on record.
               </Alert>
             )}
+            {completeError && (
+              <Alert variant="error" title="Could not update booking">
+                {completeError}
+              </Alert>
+            )}
+            {arrivalNotice && (
+              <Alert variant="success" title="Simulated Driver Arrival SMS Sent">
+                {arrivalNotice}
+              </Alert>
+            )}
             {!bookingsLoading && !bookingsError && bookings && bookings.length > 0 && (
               <ul className="divide-y divide-muted">
-                {bookings.map((b) => (
-                  <li key={b.id} className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-body font-semibold text-ink">
-                        {b.bookingRef} · {b.serviceName}
-                      </span>
-                      <span className="inline-flex items-center whitespace-nowrap rounded-full border border-muted bg-muted px-2.5 py-0.5 text-helper font-semibold text-ink">
-                        {b.status}
-                      </span>
-                    </div>
-                    <p className="text-label text-ink">
-                      {b.pickupLocation} → {b.destination}
-                    </p>
-                    <p className="text-helper text-ink/70">
-                      {formatDateTime(b.journeyDateTime, UK_TIME_ZONE)} (UK time) · {b.vehicleSize}
-                    </p>
-                  </li>
-                ))}
+                {bookings.map((b) => {
+                  const canRecordPayment =
+                    b.status === "SAVED" && (b.journeyStatus ?? "CONFIRMED") !== "CANCELLED";
+                  const canComplete =
+                    (b.status === "PAID" || b.paymentCollectionMode === "PAY_DRIVER") &&
+                    (b.journeyStatus ?? "CONFIRMED") === "CONFIRMED" &&
+                    new Date(b.journeyDateTime).getTime() <= Date.now();
+                  const canSendArrival =
+                    (b.status === "PAID" || b.paymentCollectionMode === "PAY_DRIVER") &&
+                    (b.journeyStatus ?? "CONFIRMED") === "CONFIRMED" &&
+                    !b.driverArrivalNotifiedAt;
+                  return (
+                    <li key={b.id} className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-body font-semibold text-ink">
+                          {b.bookingRef} · {b.serviceName}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center whitespace-nowrap rounded-full border border-muted bg-muted px-2.5 py-0.5 text-helper font-semibold text-ink">
+                            {b.status}
+                          </span>
+                          <span className="inline-flex items-center whitespace-nowrap rounded-full border border-muted bg-surface px-2.5 py-0.5 text-helper font-semibold text-ink/80">
+                            {b.journeyStatus ?? "CONFIRMED"}
+                          </span>
+                          {canRecordPayment && (
+                            <Button
+                              variant="secondary"
+                              loading={recordingPaymentRef === b.bookingRef}
+                              loadingText="Recording…"
+                              onClick={async () => {
+                                setCompleteError("");
+                                setRecordingPaymentRef(b.bookingRef);
+                                try {
+                                  const res = await staffBookingsApi.recordPayment(b.bookingRef);
+                                  setBookings((prev) =>
+                                    prev
+                                      ? prev.map((item) =>
+                                          item.bookingRef === b.bookingRef
+                                            ? {
+                                                ...item,
+                                                status: res.booking.status,
+                                                paymentCollectionMode: res.booking.paymentCollectionMode,
+                                              }
+                                            : item,
+                                        )
+                                      : prev,
+                                  );
+                                  showToast(`Payment recorded for ${b.bookingRef}`, "success");
+                                } catch (err) {
+                                  setCompleteError(
+                                    err instanceof ApiError ? err.message : "Could not record payment.",
+                                  );
+                                } finally {
+                                  setRecordingPaymentRef(null);
+                                }
+                              }}
+                            >
+                              Record Payment Received
+                            </Button>
+                          )}
+                          {b.driverArrivalNotifiedAt && (
+                            <span
+                              data-testid={`arrival-sent-badge-${b.bookingRef}`}
+                              className="inline-flex items-center whitespace-nowrap rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-helper font-semibold text-success"
+                            >
+                              Arrival SMS Sent (Simulated)
+                            </span>
+                          )}
+                          {canSendArrival && (
+                            <Button
+                              variant="secondary"
+                              data-testid={`send-arrival-btn-${b.bookingRef}`}
+                              loading={sendingArrivalRef === b.bookingRef}
+                              loadingText="Sending…"
+                              onClick={async () => {
+                                setCompleteError("");
+                                setArrivalNotice("");
+                                setSendingArrivalRef(b.bookingRef);
+                                try {
+                                  const res = await staffBookingsApi.sendDriverArrivalNotification(b.bookingRef);
+                                  setBookings((prev) =>
+                                    prev
+                                      ? prev.map((item) =>
+                                          item.bookingRef === b.bookingRef
+                                            ? { ...item, driverArrivalNotifiedAt: res.notification.driverArrivalNotifiedAt }
+                                            : item,
+                                        )
+                                      : prev,
+                                  );
+                                  setArrivalNotice(res.notification.message);
+                                  showToast(`Driver arrival SMS sent for ${b.bookingRef}`, "success");
+                                } catch (err) {
+                                  setCompleteError(
+                                    err instanceof ApiError
+                                      ? err.message
+                                      : "Could not send driver arrival notification.",
+                                  );
+                                } finally {
+                                  setSendingArrivalRef(null);
+                                }
+                              }}
+                            >
+                              Send Driver Arrival Notification
+                            </Button>
+                          )}
+                          {canComplete && (
+                            <Button
+                              variant="secondary"
+                              loading={completingRef === b.bookingRef}
+                              loadingText="Completing…"
+                              onClick={async () => {
+                                setCompleteError("");
+                                setCompletingRef(b.bookingRef);
+                                try {
+                                  const res = await staffBookingsApi.complete(b.bookingRef);
+                                  setBookings((prev) =>
+                                    prev
+                                      ? prev.map((item) =>
+                                          item.bookingRef === b.bookingRef
+                                            ? {
+                                                ...item,
+                                                journeyStatus: res.booking.journeyStatus,
+                                                completedAt: res.booking.completedAt,
+                                              }
+                                            : item,
+                                        )
+                                      : prev,
+                                  );
+                                  showToast(`${b.bookingRef} marked COMPLETED`, "success");
+                                } catch (err) {
+                                  setCompleteError(
+                                    err instanceof ApiError ? err.message : "Could not mark journey completed.",
+                                  );
+                                } finally {
+                                  setCompletingRef(null);
+                                }
+                              }}
+                            >
+                              Mark Completed
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-label text-ink">
+                        {b.pickupLocation} → {b.destination}
+                      </p>
+                      <p className="text-helper text-ink/70">
+                        {formatDateTime(b.journeyDateTime, UK_TIME_ZONE)} (UK time) · {b.vehicleSize}
+                        {b.bookingChannel ? ` · ${b.bookingChannel}` : ""}
+                        {b.paymentCollectionMode ? ` · ${b.paymentCollectionMode}` : ""}
+                      </p>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Card>

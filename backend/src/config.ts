@@ -23,7 +23,7 @@ const EnvSchema = z.object({
   SESSION_HOURS: z.coerce.number().positive().max(24 * 30).default(8),
   CALLER_OTP_SIMULATION: z.enum(["true", "false"]).default("false"),
 
-  EMAIL_PROVIDER: z.enum(["MOCK", "EMAILJS"]).default("MOCK"),
+  EMAIL_PROVIDER: z.enum(["MOCK", "EMAILJS", "SMTP"]).default("MOCK"),
   EMAIL_TEST_MODE: z.enum(["true", "false"]).default("true"),
   EMAIL_TEST_RECIPIENT: z.string().trim().default(""),
   EMAIL_REPLY_TO: z.string().trim().default("support@privatehire.test"),
@@ -31,6 +31,12 @@ const EnvSchema = z.object({
   EMAILJS_TEMPLATE_ID: z.string().trim().default(""),
   EMAILJS_PUBLIC_KEY: z.string().trim().default(""),
   EMAILJS_PRIVATE_KEY: z.string().trim().default(""),
+  SMTP_HOST: z.string().trim().default("smtp.gmail.com"),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z.enum(["true", "false"]).default("false"),
+  SMTP_USER: z.string().trim().default(""),
+  SMTP_PASS: z.string().default(""),
+  SMTP_FROM: z.string().trim().default(""),
   MOCK_EMAIL_FAIL: z.enum(["never", "always", "next"]).default("never"),
 });
 
@@ -51,6 +57,14 @@ function loadConfig() {
   if (env.EMAIL_PROVIDER === "EMAILJS") {
     for (const key of ["EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY", "EMAILJS_PRIVATE_KEY"] as const) {
       if (!env[key]) emailProblems.push(`  - ${key}: required when EMAIL_PROVIDER=EMAILJS`);
+    }
+    if (env.EMAIL_TEST_MODE === "true" && !looksLikeEmail(env.EMAIL_TEST_RECIPIENT)) {
+      emailProblems.push("  - EMAIL_TEST_RECIPIENT: a valid email is required when EMAIL_TEST_MODE=true");
+    }
+  }
+  if (env.EMAIL_PROVIDER === "SMTP") {
+    for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS"] as const) {
+      if (!env[key]) emailProblems.push(`  - ${key}: required when EMAIL_PROVIDER=SMTP`);
     }
     if (env.EMAIL_TEST_MODE === "true" && !looksLikeEmail(env.EMAIL_TEST_RECIPIENT)) {
       emailProblems.push("  - EMAIL_TEST_RECIPIENT: a valid email is required when EMAIL_TEST_MODE=true");
@@ -89,6 +103,14 @@ function loadConfig() {
         templateId: env.EMAILJS_TEMPLATE_ID,
         publicKey: env.EMAILJS_PUBLIC_KEY,
         privateKey: env.EMAILJS_PRIVATE_KEY,
+      },
+      smtp: {
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_SECURE === "true",
+        user: env.SMTP_USER,
+        pass: env.SMTP_PASS,
+        from: env.SMTP_FROM || env.SMTP_USER,
       },
       mockFail: env.MOCK_EMAIL_FAIL,
     },

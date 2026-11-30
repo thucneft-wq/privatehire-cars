@@ -10,6 +10,6 @@ export interface EmailMessage {
 
 // A provider throws when the email could not be delivered.
 export interface EmailProvider {
-  readonly name: "EMAILJS" | "MOCK";
+  readonly name: "EMAILJS" | "SMTP" | "MOCK";
   send(msg: EmailMessage): Promise<void>;
 }

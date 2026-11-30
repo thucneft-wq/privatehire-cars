@@ -79,6 +79,77 @@ function Sidebar({ awaiting, signingOut, onSignOut }: ShellProps) {
               <span className="flex-1">Customer Lookup</span>
             </NavLink>
           </li>
+          <li>
+            <NavLink
+              to="/vehicles"
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-label font-semibold text-ink transition-colors duration-150 hover:bg-muted/50",
+                  isActive && "bg-primary/15 text-primary-pressed hover:bg-primary/20",
+                )
+              }
+            >
+              <Icon name="car" size={18} />
+              <span className="flex-1">Vehicles</span>
+            </NavLink>
+          </li>
+          <li>
+            <NavLink
+              to="/drivers"
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-label font-semibold text-ink transition-colors duration-150 hover:bg-muted/50",
+                  isActive && "bg-primary/15 text-primary-pressed hover:bg-primary/20",
+                )
+              }
+            >
+              <Icon name="user" size={18} />
+              <span className="flex-1">Drivers</span>
+            </NavLink>
+          </li>
+          <li>
+            <NavLink
+              to="/availability"
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-label font-semibold text-ink transition-colors duration-150 hover:bg-muted/50",
+                  isActive && "bg-primary/15 text-primary-pressed hover:bg-primary/20",
+                )
+              }
+            >
+              <Icon name="clock" size={18} />
+              <span className="flex-1">Availability</span>
+            </NavLink>
+          </li>
+          <li>
+            <NavLink
+              to="/bookings"
+              end
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-label font-semibold text-ink transition-colors duration-150 hover:bg-muted/50",
+                  isActive && "bg-primary/15 text-primary-pressed hover:bg-primary/20",
+                )
+              }
+            >
+              <Icon name="mail" size={18} />
+              <span className="flex-1">Bookings</span>
+            </NavLink>
+          </li>
+          <li>
+            <NavLink
+              to="/bookings/new"
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-label font-semibold text-ink transition-colors duration-150 hover:bg-muted/50",
+                  isActive && "bg-primary/15 text-primary-pressed hover:bg-primary/20",
+                )
+              }
+            >
+              <Icon name="check" size={18} />
+              <span className="flex-1">New Booking</span>
+            </NavLink>
+          </li>
         </ul>
       </nav>
 
@@ -140,6 +211,42 @@ function MobileHeader({ awaiting, signingOut, onSignOut }: ShellProps) {
         >
           <Icon name="search" size={18} />
           <span className="truncate">Customers</span>
+        </NavLink>
+        <NavLink
+          to="/vehicles"
+          className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-label font-semibold text-ink hover:bg-muted/60"
+        >
+          <Icon name="car" size={18} />
+          <span className="truncate">Vehicles</span>
+        </NavLink>
+        <NavLink
+          to="/drivers"
+          className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-label font-semibold text-ink hover:bg-muted/60"
+        >
+          <Icon name="user" size={18} />
+          <span className="truncate">Drivers</span>
+        </NavLink>
+        <NavLink
+          to="/availability"
+          className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-label font-semibold text-ink hover:bg-muted/60"
+        >
+          <Icon name="clock" size={18} />
+          <span className="truncate">Availability</span>
+        </NavLink>
+        <NavLink
+          to="/bookings"
+          end
+          className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-label font-semibold text-ink hover:bg-muted/60"
+        >
+          <Icon name="mail" size={18} />
+          <span className="truncate">Bookings</span>
+        </NavLink>
+        <NavLink
+          to="/bookings/new"
+          className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-label font-semibold text-ink hover:bg-muted/60"
+        >
+          <Icon name="check" size={18} />
+          <span className="truncate">New Booking</span>
         </NavLink>
       </nav>
       {staff && <Avatar name={staff.fullName} />}

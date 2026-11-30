@@ -1,9 +1,49 @@
+# Dependencies and generated builds
 node_modules/
 dist/
-selftest/
-*.log
+.vite/
+.cache/
+coverage/
+*.tsbuildinfo
+
+# Local environments and credentials; commit templates only
 .env
-test-output*/
-.superpowers/
-.env.prod
+.env.*
+!.env.example
+!.env.*.example
 deploy/cloudflared/credentials.json
+**/credentials.json
+**/*service-account*.json
+*.pem
+*.key
+
+# Runtime output and private database backups
+*.log
+*.dump
+*.sql.gz
+*.bak
+dumps/
+backups/
+
+# Local QA evidence, browser state and scratch artefacts
+selftest/
+test-output*/
+playwright-report/
+test-results/
+playwright/.auth/
+.auth/
+storageState*.json
+screenshots_task*/
+docs/test-reports/
+/TASK_*_COMPLETION_REPORT.md
+/backend/CURDATE()
+.superpowers/
+
+# Private coursework documents
+*.docx
+*.xlsx
+*.pdf
+
+# OS/editor local files
+.DS_Store
+Thumbs.db

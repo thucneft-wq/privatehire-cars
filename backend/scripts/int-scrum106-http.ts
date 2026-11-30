@@ -56,6 +56,8 @@ function makeStaffCookie(staffId = 1): string {
 
 describe("SCRUM-106 Express HTTP integration (mocked DB pool)", () => {
   before(async () => {
+    const mockCallerVerifications = new Map<number, { customerId: number; sessionIatMs: number }>();
+
     // Stub pool.execute so tests never touch a real database.
     (pool as unknown as { execute: (sql: string, params?: unknown[]) => Promise<[unknown[], unknown]> }).execute = async (
       sql: string,
@@ -68,6 +70,25 @@ describe("SCRUM-106 Express HTTP integration (mocked DB pool)", () => {
       if (sql.includes("FROM customers") && sql.includes("WHERE id = ?")) {
         const id = Number(params[0]);
         return [MOCK_CUSTOMERS.filter((c) => c.id === id), []];
+      }
+      if (sql.includes("INSERT INTO caller_verifications")) {
+        mockCallerVerifications.set(Number(params[0]), {
+          customerId: Number(params[1]),
+          sessionIatMs: Number(params[2]),
+        });
+        return [[], []];
+      }
+      if (sql.includes("DELETE FROM caller_verifications WHERE staff_id = ?")) {
+        mockCallerVerifications.delete(Number(params[0]));
+        return [[], []];
+      }
+      if (sql.includes("FROM caller_verifications") && sql.includes("verified_at IS NOT NULL")) {
+        const grant = mockCallerVerifications.get(Number(params[0]));
+        const matches =
+          grant !== undefined &&
+          grant.customerId === Number(params[1]) &&
+          grant.sessionIatMs === Number(params[2]);
+        return [matches ? [{ 1: 1 }] : [], []];
       }
       return [[], []];
     };
@@ -85,6 +106,7 @@ describe("SCRUM-106 Express HTTP integration (mocked DB pool)", () => {
   after(async () => {
     (pool as unknown as { execute: typeof originalExecute }).execute = originalExecute;
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    await pool.end();
   });
 
   it("rejects unauthenticated search with 401", async () => {

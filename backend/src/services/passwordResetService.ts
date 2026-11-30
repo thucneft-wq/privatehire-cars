@@ -3,7 +3,7 @@
 // reset token (15 min) → new password. Codes and tokens are stored as an HMAC, never in plain text.
 // Step 1 tells the customer when an email is not registered (requested by the team).
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import type { RowDataPacket } from "mysql2/promise";
+import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { config } from "../config.js";
 import { pool } from "../db.js";
 import { emailSettings, sendEmail } from "../email/index.js";
@@ -140,28 +140,46 @@ export async function verifyResetCode(rawEmail: string, rawCode: string): Promis
   await ensureTable();
   const customer = await findCustomer(email);
   if (!customer) throw fail(RESET_MESSAGES.expired);
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    "SELECT code_hash, attempts, token_hash, expires_at < UTC_TIMESTAMP() AS expired FROM password_resets WHERE customer_id = ?",
-    [customer.id],
-  );
-  const row = rows[0];
-  if (!row || Number(row.expired) || row.token_hash) throw fail(RESET_MESSAGES.expired); // token set = code already used
-  if (row.attempts >= RESET_MAX_ATTEMPTS) throw fail(RESET_MESSAGES.tooMany);
 
-  if (!sameHash(hmac(normalizeResetCode(rawCode)), String(row.code_hash))) {
-    const attempts = row.attempts + 1;
-    await pool.execute("UPDATE password_resets SET attempts = ? WHERE customer_id = ?", [attempts, customer.id]);
-    const left = RESET_MAX_ATTEMPTS - attempts;
-    throw fail(left > 0 ? RESET_MESSAGES.incorrect(left) : RESET_MESSAGES.tooMany);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      "SELECT code_hash, attempts, token_hash, expires_at < UTC_TIMESTAMP() AS expired FROM password_resets WHERE customer_id = ? FOR UPDATE",
+      [customer.id],
+    );
+    const row = rows[0];
+    if (!row || Number(row.expired) || row.token_hash) {
+      await conn.rollback();
+      throw fail(RESET_MESSAGES.expired); // token set = code already used
+    }
+    if (row.attempts >= RESET_MAX_ATTEMPTS) {
+      await conn.rollback();
+      throw fail(RESET_MESSAGES.tooMany);
+    }
+
+    if (!sameHash(hmac(normalizeResetCode(rawCode)), String(row.code_hash))) {
+      const attempts = Number(row.attempts) + 1;
+      await conn.execute("UPDATE password_resets SET attempts = ? WHERE customer_id = ?", [attempts, customer.id]);
+      await conn.commit();
+      const left = RESET_MAX_ATTEMPTS - attempts;
+      throw fail(left > 0 ? RESET_MESSAGES.incorrect(left) : RESET_MESSAGES.tooMany);
+    }
+
+    const resetToken = randomBytes(32).toString("hex");
+    await conn.execute(
+      "UPDATE password_resets SET token_hash = ?, token_expires_at = UTC_TIMESTAMP() + INTERVAL ? MINUTE WHERE customer_id = ?",
+      [hmac(resetToken), RESET_TOKEN_TTL_MINUTES, customer.id],
+    );
+    await conn.commit();
+    mockResetCodes.delete(customer.email);
+    return { resetToken, expiresInMinutes: RESET_TOKEN_TTL_MINUTES };
+  } catch (err) {
+    await conn.rollback().catch(() => undefined);
+    throw err;
+  } finally {
+    conn.release();
   }
-
-  const resetToken = randomBytes(32).toString("hex");
-  await pool.execute(
-    "UPDATE password_resets SET token_hash = ?, token_expires_at = UTC_TIMESTAMP() + INTERVAL ? MINUTE WHERE customer_id = ?",
-    [hmac(resetToken), RESET_TOKEN_TTL_MINUTES, customer.id],
-  );
-  mockResetCodes.delete(customer.email);
-  return { resetToken, expiresInMinutes: RESET_TOKEN_TTL_MINUTES };
 }
 
 // Step 3 — "Save Password". Uses the registration password rules; clears any login lockout.
@@ -174,22 +192,33 @@ export async function resetPassword(body: { email: string; resetToken: string; p
   const expired = () => validationError({ resetToken: RESET_MESSAGES.sessionExpired }, RESET_MESSAGES.sessionExpired);
   const customer = await findCustomer(email);
   if (!customer || !/^[0-9a-f]{64}$/.test(body.resetToken)) throw expired();
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    "SELECT token_hash, token_expires_at < UTC_TIMESTAMP() AS expired FROM password_resets WHERE customer_id = ?",
-    [customer.id],
-  );
-  const row = rows[0];
-  if (!row?.token_hash || Number(row.expired) || !sameHash(hmac(body.resetToken), String(row.token_hash))) throw expired();
 
   const hash = await hashPassword(body.password);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      "SELECT token_hash, token_expires_at < UTC_TIMESTAMP() AS expired FROM password_resets WHERE customer_id = ? FOR UPDATE",
+      [customer.id],
+    );
+    const row = rows[0];
+    if (!row?.token_hash || Number(row.expired) || !sameHash(hmac(body.resetToken), String(row.token_hash))) {
+      await conn.rollback();
+      throw expired();
+    }
+
+    const [del] = await conn.execute<ResultSetHeader>(
+      "DELETE FROM password_resets WHERE customer_id = ? AND token_hash = ?",
+      [customer.id, String(row.token_hash)],
+    );
+    if (del.affectedRows !== 1) {
+      await conn.rollback();
+      throw expired();
+    }
     await conn.execute("UPDATE customers SET password_hash = ? WHERE id = ?", [hash, customer.id]);
-    await conn.execute("DELETE FROM password_resets WHERE customer_id = ?", [customer.id]);
     await conn.commit();
   } catch (err) {
-    await conn.rollback();
+    await conn.rollback().catch(() => undefined);
     throw err;
   } finally {
     conn.release();

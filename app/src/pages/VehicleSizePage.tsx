@@ -17,6 +17,10 @@ import AppBar from "../components/AppBar";
 import Icon, { type IconName } from "../components/Icon";
 import MobileFrame from "../components/MobileFrame";
 import { useBooking } from "../context/BookingContext";
+import { resolveLocationCoordinates } from "../data/locations";
+import { estimateJourneyDistanceAndDuration, quoteFare } from "../data/pricing";
+
+const formatPence = (pence: number) => `£${(pence / 100).toFixed(2)}`;
 
 const FONT = "font-['Inter',sans-serif]";
 const STANDARD_MAX = 4;
@@ -48,7 +52,7 @@ const VEHICLES: VehicleInfo[] = [
     model: "Mercedes E-Class",
     max: STANDARD_MAX,
     bags: 2,
-    price: "£4.00",
+    price: formatPence(quoteFare("Standard Car", { applyOnlineDiscount: true })!.totalPence),
     thumb: standardThumb,
     photo: standardPhoto,
     extra: { icon: "snowflake", label: "A/C" },
@@ -62,7 +66,7 @@ const VEHICLES: VehicleInfo[] = [
     model: "Mercedes-Benz V-Class",
     max: SEVEN_SEATER_MAX,
     bags: 4,
-    price: "£6.00",
+    price: formatPence(quoteFare("Seven-Seater", { applyOnlineDiscount: true })!.totalPence),
     thumb: vanThumb,
     photo: vanPhoto,
     extra: { icon: "wifi", label: "Free Wi-Fi" },
@@ -91,6 +95,10 @@ export default function VehicleSizePage() {
     selectedService,
     pickupLocation,
     destination,
+    pickupLat,
+    pickupLng,
+    destinationLat,
+    destinationLng,
     journeyDate,
     journeyTime,
     passengerCount: storedPassengers,
@@ -102,11 +110,11 @@ export default function VehicleSizePage() {
   const [passengers, setPassengers] = useState<number>(() =>
     typeof storedPassengers === "number" && storedPassengers >= 1 && storedPassengers <= 6 ? storedPassengers : 3,
   );
-  // Xe ban đầu: giá trị đã lưu (nếu còn đủ chỗ), mặc định Seven-Seater (thiết kế)
+  // Xe ban đầu: chỉ khôi phục nếu đã chọn và còn đủ chỗ; không tự chọn Seven-Seater
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleTypeId | null>(() => {
     if (storedVehicleSize === "standard") return (storedPassengers ?? 3) <= STANDARD_MAX ? "standard" : null;
     if (storedVehicleSize === "seven-seater") return (storedPassengers ?? 3) <= SEVEN_SEATER_MAX ? "seven-seater" : null;
-    return "seven-seater";
+    return null;
   });
 
   // Vượt sức chứa thì bỏ chọn — không tự chọn xe khác
@@ -125,11 +133,14 @@ export default function VehicleSizePage() {
 
   const eligible = (v: VehicleInfo) => passengers <= v.max;
   const mismatch = passengers > STANDARD_MAX;
+  const availableTierCount = VEHICLES.filter(eligible).length;
 
   const changePassengers = (delta: number) => {
     const next = Math.min(6, Math.max(1, passengers + delta));
+    if (next === passengers) return;
     setPassengers(next);
-    if (selectedVehicle === "standard" && next > STANDARD_MAX) setSelectedVehicle(null);
+    setSelectedVehicle(null);
+    setVehicleSelection(null, next);
   };
 
   const select = (v: VehicleInfo) => {
@@ -194,7 +205,7 @@ export default function VehicleSizePage() {
               <div>
                 <p className="text-[14.5px] leading-5 font-bold text-[#b91c1c]">Capacity mismatch detected</p>
                 <p className="pt-0.5 text-[12.5px] leading-[18px] text-[#334155]">
-                  Your current party size exceeds the limit for smaller vehicle tiers. Available vehicles have been filtered accordingly.
+                  Standard Car allows up to {STANDARD_MAX} passengers. Please explicitly select an eligible vehicle (e.g. Seven-Seater) to continue.
                 </p>
               </div>
             </div>
@@ -243,13 +254,36 @@ export default function VehicleSizePage() {
           {mismatch && (
             <div className="flex items-center justify-between px-1">
               <h2 className="text-[13px] font-semibold tracking-[0.8px] text-[#334155]">VEHICLE OPTIONS</h2>
-              <span className="text-[12px] text-[#475569]">{VEHICLES.length} tiers available</span>
+              <span data-testid="available-tier-count" className="text-[12px] text-[#475569]">
+                {availableTierCount} {availableTierCount === 1 ? "tier" : "tiers"} available
+              </span>
             </div>
           )}
 
           {/* Thẻ xe */}
           <div role="radiogroup" aria-label="Vehicle size" className="flex flex-col gap-4">
-            {VEHICLES.map((v) => {
+            {(() => {
+              const pCoords =
+                pickupLat != null && pickupLng != null
+                  ? { lat: pickupLat, lng: pickupLng }
+                  : resolveLocationCoordinates(pickupLocation);
+              const dCoords =
+                destinationLat != null && destinationLng != null
+                  ? { lat: destinationLat, lng: destinationLng }
+                  : resolveLocationCoordinates(destination);
+              const distMiles =
+                pCoords && dCoords ? estimateJourneyDistanceAndDuration(pCoords, dCoords).estimatedDistanceMiles : 0;
+              return VEHICLES.map((v) => ({
+                ...v,
+                price: formatPence(
+                  quoteFare(v.name, {
+                    applyOnlineDiscount: true,
+                    pricingModel: "DISTANCE_V2",
+                    distanceMiles: distMiles,
+                  })!.totalPence,
+                ),
+              }));
+            })().map((v) => {
               const ok = eligible(v);
               const selected = selectedVehicle === v.id && ok;
               const fleetPill = (
@@ -267,6 +301,7 @@ export default function VehicleSizePage() {
                   <div
                     role="radio"
                     aria-checked={selected}
+                    aria-disabled={!ok}
                     tabIndex={ok ? 0 : -1}
                     data-testid={`vehicle-card-${v.testKey}`}
                     onClick={() => select(v)}
@@ -304,7 +339,7 @@ export default function VehicleSizePage() {
                           </div>
                           <div className="shrink-0 text-right">
                             <p className="text-[18px] font-bold text-[#0b2341]">{v.price}</p>
-                            <p className="text-[11px] leading-3 text-[#475569]">Base estimate</p>
+                            <p className="text-[11px] leading-3 text-[#475569]">Online fare (15% off)</p>
                           </div>
                         </div>
                         <div className="pt-1.5">{fleetPill}</div>
