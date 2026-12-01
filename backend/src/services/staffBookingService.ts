@@ -56,6 +56,8 @@ export const CreateStaffBookingBody = z
       .optional(),
   })
   .superRefine((b, ctx) => {
+    // Field regex failures still run this refinement; do not convert malformed times.
+    const hasValidTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.journeyTime);
     if (b.destination.toLowerCase() === b.pickupLocation.toLowerCase()) {
       ctx.addIssue({
         code: "custom",
@@ -65,13 +67,13 @@ export const CreateStaffBookingBody = z
     }
     if (!isValidCalendarDate(b.journeyDate)) {
       ctx.addIssue({ code: "custom", path: ["journeyDate"], message: "Invalid calendar date." });
-    } else if (!isValidLondonLocalDateTime(b.journeyDate, b.journeyTime)) {
+    } else if (hasValidTime && !isValidLondonLocalDateTime(b.journeyDate, b.journeyTime)) {
       ctx.addIssue({
         code: "custom",
         path: ["journeyTime"],
         message: "That time does not exist in UK time (clocks spring forward).",
       });
-    } else if (londonToUtc(b.journeyDate, b.journeyTime).getTime() <= Date.now()) {
+    } else if (hasValidTime && londonToUtc(b.journeyDate, b.journeyTime).getTime() <= Date.now()) {
       ctx.addIssue({
         code: "custom",
         path: ["journeyTime"],

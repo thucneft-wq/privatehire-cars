@@ -1,5 +1,6 @@
 // /api/staff/bookings (SCRUM-27)
 import { Router } from "express";
+import { validationError } from "../errors.js";
 import { requireStaff } from "../middleware/requireStaff.js";
 import {
   completeStaffBooking,
@@ -31,6 +32,16 @@ staffBookingsRouter.get("/:ref", async (req, res) => {
 });
 
 staffBookingsRouter.post("/", async (req, res) => {
+  // Preserve the existing time-field rule and show its message in Staff Web.
+  const rawTime = req.body?.journeyTime;
+  if (typeof rawTime === "string") {
+    const time = CreateStaffBookingBody.shape.journeyTime.safeParse(rawTime);
+    if (!time.success) {
+      throw validationError({
+        journeyTime: rawTime.trim() ? time.error.issues[0].message : "Journey time is required.",
+      });
+    }
+  }
   const body = parseInput(CreateStaffBookingBody, req.body);
   const { booking, created } = await createStaffBooking(
     res.locals.staffId!,
