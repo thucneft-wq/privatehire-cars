@@ -260,18 +260,13 @@ export interface StaffBookingAvailabilityHandoff {
   staffQuotePence: number;
 }
 
-export type StaffPaymentMethod = "visa" | "mastercard" | "amex" | "paypal" | "apple_pay";
+export type StaffPaymentMethod = "counter_cash" | "qr_simulated";
 
-export type PaymentCollectionMode = "ONLINE" | "COUNTER_CASH" | "COUNTER_CARD" | "PAY_DRIVER";
+export type PaymentCollectionMode = "PAY_NOW" | "ONLINE" | "COUNTER_CASH" | "COUNTER_CARD" | "PAY_DRIVER";
 
 export interface StaffBookingPaymentInput {
   paymentMethod: StaffPaymentMethod;
-  cardholderName?: string;
-  cardNumber?: string;
-  expiry?: string;
-  cvv?: string;
-  billingPostcode?: string;
-  walletEmail?: string;
+  confirmed?: boolean;
   simulateOutcome?: "approve" | "decline";
 }
 

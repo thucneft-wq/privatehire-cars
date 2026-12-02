@@ -193,6 +193,12 @@ Following the previous release commit (`0867876fa9be7352a3fd6c587d6bf1d2fccec9e3
   - Security: `backend/.env` remains git-ignored, `backend/.env.example` contains only safe placeholders, and no credentials or customer records are committed.
   - Remaining limitations: Gmail/EmailJS UI rendering depends on external mail providers/dashboard settings; automated `MOCK` tests do not verify external inbox placement.
 
+### Post-Sprint 3 Staff Payment Collection Update (2026-12-02)
+
+- **Change**: Simplified Staff Web (`web/src/pages/StaffBookingPage.tsx`, `web/src/types.ts`, `web/src/components/ui/Icon.tsx`) and `backend/src/services/staffBookingService.ts` to two payment collection options: **Pay Now** (Cash or Simulated QR Payment) and **Pay Driver After Journey** (`PAY_DRIVER`). Removed all cardholder/card number/expiry/CVV inputs and demo card controls from the staff-assisted booking flow.
+- **Simulation & Business Boundaries**: Simulated QR Payment is a local demonstration interface (no real bank QR or money transfer); bookings are marked `PAID` with a generated `paymentRef` and receipt only after Cash confirmation or approved QR confirmation. `PAY_DRIVER` confirms bookings as `SAVED` (`UNPAID`) without premature receipts. Staff-assisted bookings retain 0% online discount, and historical payment records and Customer App checkout remain unchanged.
+- **Verification**: Backend `tsc --noEmit`, Staff Web `vite build`, Customer App `vite build`, `backend/scripts/verify-staff-payment-collection.ts`, `backend/scripts/unit-checkout.ts`, and `backend/scripts/verify-email-routing.ts` passed on `2026-12-02`.
+
 ## Contributors and attribution
 
 The four-member coursework team comprises **Thức** (Scrum Master and Developer), **Bảo** (Developer), **Vi** (UX/wireframes) and **Hiếu** (high-fidelity UI). UX/UI and coordination work are not measured solely by Git commit counts.

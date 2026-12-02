@@ -7,13 +7,6 @@ import { z } from "zod";
 import { quoteFare, formatGbp, type FareQuote } from "../../../app/src/data/pricing";
 import { sendEmail } from "../email/index.js";
 import { isReservedTestEmail } from "./emailVerificationService.js";
-import {
-  isCardPaymentMethod,
-  maskCardLast4,
-  PAYMENT_METHOD_LABELS,
-  stripCardDigits,
-  validateCardDetails,
-} from "../../../app/src/validation/checkoutValidation";
 import { pool } from "../db.js";
 import { AppError, validationError } from "../errors.js";
 import { isValidCalendarDate, isValidLondonLocalDateTime, londonToUtc, resolveJourneyRoute, SERVICE_NAMES, VEHICLES } from "../validation/bookings.js";
@@ -41,16 +34,11 @@ export const CreateStaffBookingBody = z
     vehicleId: z.coerce.number().int().positive("Select an available vehicle."),
     driverId: z.coerce.number().int().positive("Select an available driver."),
     idempotencyKey: z.string().trim().min(8).max(64).optional(),
-    collectionMode: z.enum(["ONLINE", "COUNTER_CASH", "COUNTER_CARD", "PAY_DRIVER"]).optional(),
+    collectionMode: z.enum(["PAY_NOW", "ONLINE", "COUNTER_CASH", "COUNTER_CARD", "PAY_DRIVER"]).optional(),
     payment: z
       .object({
-        paymentMethod: z.enum(["visa", "mastercard", "amex", "paypal", "apple_pay"]),
-        cardholderName: z.string().trim().max(100).optional(),
-        cardNumber: z.string().trim().max(30).optional(),
-        expiry: z.string().trim().max(10).optional(),
-        cvv: z.string().trim().max(6).optional(),
-        billingPostcode: z.string().trim().max(12).optional(),
-        walletEmail: z.string().trim().max(254).optional(),
+        paymentMethod: z.enum(["counter_cash", "qr_simulated"]),
+        confirmed: z.boolean().optional(),
         simulateOutcome: z.enum(["approve", "decline"]).optional(),
       })
       .optional(),
@@ -85,6 +73,20 @@ export const CreateStaffBookingBody = z
         code: "custom",
         path: ["passengerCount"],
         message: `${VEHICLES[b.vehicleSize].label} allows up to ${VEHICLES[b.vehicleSize].maxPassengers} passengers.`,
+      });
+    }
+    if (b.collectionMode === "PAY_NOW" && !b.payment) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["payment"],
+        message: "Select Cash or QR Payment and confirm payment for Pay Now.",
+      });
+    }
+    if (b.payment?.paymentMethod === "counter_cash" && b.payment.confirmed !== true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["payment", "confirmed"],
+        message: "Confirm that cash has been received before completing Pay Now.",
       });
     }
     if (b.collectionMode) {
@@ -224,18 +226,6 @@ export async function createStaffBooking(
     );
   }
 
-  if (b.payment && isCardPaymentMethod(b.payment.paymentMethod)) {
-    const cardErrors = validateCardDetails(b.payment.paymentMethod, {
-      cardholderName: b.payment.cardholderName,
-      cardNumber: b.payment.cardNumber,
-      expiry: b.payment.expiry,
-      cvv: b.payment.cvv,
-      billingPostcode: b.payment.billingPostcode,
-    });
-    const firstErr = Object.values(cardErrors)[0];
-    if (firstErr) throw validationError(cardErrors, firstErr);
-  }
-
   await ensureBookingPaymentColumns();
   const route = resolveJourneyRoute({
     pickupLocation: b.pickupLocation,
@@ -321,13 +311,19 @@ export async function createStaffBooking(
         }
 
         let status: "SAVED" | "PAID" = "SAVED";
-        const effectiveCollectionMode =
-          b.collectionMode ??
-          (b.payment
-            ? b.channel === "IN_PERSON"
-              ? "COUNTER_CARD"
-              : "ONLINE"
-            : "ONLINE");
+        const effectiveCollectionMode: "ONLINE" | "COUNTER_CASH" | "COUNTER_CARD" | "PAY_DRIVER" =
+          b.collectionMode === "PAY_NOW"
+            ? b.payment?.paymentMethod === "counter_cash"
+              ? "COUNTER_CASH"
+              : b.channel === "IN_PERSON"
+                ? "COUNTER_CARD"
+                : "ONLINE"
+            : (b.collectionMode ??
+              (b.payment
+                ? b.channel === "IN_PERSON"
+                  ? "COUNTER_CARD"
+                  : "ONLINE"
+                : "ONLINE"));
         // Confirmed unpaid bookings created via explicit UAT collectionMode (ONLINE / PAY_DRIVER) do NOT expire after 15 mins.
         // Legacy staff calls omitting collectionMode keep the 15-min hold unless paid.
         let holdExpiresAt: Date | null = b.collectionMode
@@ -339,28 +335,40 @@ export async function createStaffBooking(
         let paidAt: Date | null = null;
         let originalFarePence: number | null = null;
 
-        if (effectiveCollectionMode === "COUNTER_CASH" || effectiveCollectionMode === "COUNTER_CARD") {
+        if (b.payment) {
+          if (b.payment.paymentMethod === "counter_cash") {
+            if (b.payment.simulateOutcome === "decline") {
+              await conn.rollback();
+              throw new AppError(
+                "PAYMENT_DECLINED",
+                "Cash payment was not confirmed. No booking or allocation was committed.",
+              );
+            }
+            status = "PAID";
+            holdExpiresAt = null;
+            paymentMethod = "counter_cash";
+            paymentRef = `TXN-${randomInt(10000, 100000)}`;
+            paidAt = now;
+            originalFarePence = staffFare.totalPence;
+          } else {
+            if (b.payment.simulateOutcome === "decline") {
+              await conn.rollback();
+              throw new AppError(
+                "PAYMENT_DECLINED",
+                "Simulated QR payment was cancelled or declined. No booking or allocation was committed.",
+              );
+            }
+            status = "PAID";
+            holdExpiresAt = null;
+            paymentMethod = "qr_simulated";
+            paymentRef = `TXN-${randomInt(10000, 100000)}`;
+            paidAt = now;
+            originalFarePence = staffFare.totalPence;
+          }
+        } else if (effectiveCollectionMode === "COUNTER_CASH" || effectiveCollectionMode === "COUNTER_CARD") {
           status = "PAID";
           holdExpiresAt = null;
           paymentMethod = effectiveCollectionMode === "COUNTER_CASH" ? "counter_cash" : "counter_card";
-          paymentRef = `TXN-${randomInt(10000, 100000)}`;
-          paidAt = now;
-          originalFarePence = staffFare.totalPence;
-        } else if (b.payment) {
-          const digits = stripCardDigits(b.payment.cardNumber ?? "");
-          const declinedByTestCard = isCardPaymentMethod(b.payment.paymentMethod) && digits.endsWith("0002");
-          if (b.payment.simulateOutcome === "decline" || declinedByTestCard) {
-            await conn.rollback();
-            const methodLabel = PAYMENT_METHOD_LABELS[b.payment.paymentMethod];
-            throw new AppError(
-              "PAYMENT_DECLINED",
-              `Simulated ${methodLabel} authorisation was declined. No booking or allocation was committed.`,
-            );
-          }
-          status = "PAID";
-          holdExpiresAt = null;
-          paymentMethod = b.payment.paymentMethod;
-          paymentCardLast4 = isCardPaymentMethod(b.payment.paymentMethod) ? maskCardLast4(digits) : null;
           paymentRef = `TXN-${randomInt(10000, 100000)}`;
           paidAt = now;
           originalFarePence = staffFare.totalPence;

@@ -28,7 +28,9 @@ import type {
   PaymentCollectionMode,
   StaffAvailabilityResult,
   StaffBookingAvailabilityHandoff,
+  StaffBookingPaymentInput,
   StaffCreatedBooking,
+  StaffPaymentMethod,
   VehicleCategory,
   VerifiedCustomerProfile,
 } from "../types";
@@ -42,20 +44,10 @@ const SERVICE_OPTIONS = [
   "Driver & Car Daily Hire",
 ] as const;
 
-const COLLECTION_OPTIONS_BY_CHANNEL: Record<
-  "TELEPHONE" | "IN_PERSON",
-  Array<{ value: PaymentCollectionMode; label: string }>
-> = {
-  TELEPHONE: [
-    { value: "ONLINE", label: "Pay Online via Customer App" },
-    { value: "PAY_DRIVER", label: "Pay Driver After Journey" },
-  ],
-  IN_PERSON: [
-    { value: "COUNTER_CASH", label: "Cash at Counter" },
-    { value: "COUNTER_CARD", label: "Card at Counter" },
-    { value: "PAY_DRIVER", label: "Pay Driver After Journey" },
-  ],
-};
+const PAYMENT_COLLECTION_OPTIONS: Array<{ value: PaymentCollectionMode; label: string }> = [
+  { value: "PAY_NOW", label: "Pay Now" },
+  { value: "PAY_DRIVER", label: "Pay Driver After Journey" },
+];
 
 const formatGbp = (pence: number) => `£${(pence / 100).toFixed(2)}`;
 
@@ -114,15 +106,11 @@ export default function StaffBookingPage() {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(handoff ? String(handoff.vehicleId) : "");
   const [selectedDriverId, setSelectedDriverId] = useState<string>(handoff ? String(handoff.driverId) : "");
 
-  // Payment collection option (channel-specific)
-  const [collectionMode, setCollectionMode] = useState<PaymentCollectionMode>("ONLINE");
-
-  useEffect(() => {
-    const allowed = COLLECTION_OPTIONS_BY_CHANNEL[channel];
-    if (!allowed.some((opt) => opt.value === collectionMode)) {
-      setCollectionMode(allowed[0].value);
-    }
-  }, [channel, collectionMode]);
+  // Payment collection option (Pay Now vs Pay Driver After Journey)
+  const [collectionMode, setCollectionMode] = useState<PaymentCollectionMode>("PAY_NOW");
+  const [paymentMethod, setPaymentMethod] = useState<StaffPaymentMethod>("counter_cash");
+  const [cashConfirmed, setCashConfirmed] = useState(false);
+  const [qrOutcome, setQrOutcome] = useState<"approve" | "decline">("approve");
 
   // Submission state
   const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
@@ -246,6 +234,28 @@ export default function StaffBookingPage() {
     setFieldErrors({});
     setSubmitting(true);
     try {
+      let paymentPayload: StaffBookingPaymentInput | undefined;
+      if (collectionMode === "PAY_NOW") {
+        if (paymentMethod === "counter_cash") {
+          if (!cashConfirmed) {
+            setSubmitError("Confirm that cash has been received before completing Pay Now.");
+            setSubmitting(false);
+            return;
+          }
+          paymentPayload = {
+            paymentMethod: "counter_cash",
+            confirmed: true,
+            simulateOutcome: "approve",
+          };
+        } else {
+          paymentPayload = {
+            paymentMethod: "qr_simulated",
+            confirmed: qrOutcome === "approve",
+            simulateOutcome: qrOutcome,
+          };
+        }
+      }
+
       const res = await staffBookingsApi.create({
         customerId: customer.id,
         channel,
@@ -264,6 +274,7 @@ export default function StaffBookingPage() {
         driverId: Number(selectedDriverId),
         idempotencyKey,
         collectionMode,
+        payment: paymentPayload,
       });
       setCreatedBooking(res.booking);
       showToast(`Booking ${res.booking.bookingRef} created`, "success");
@@ -323,10 +334,8 @@ export default function StaffBookingPage() {
 
         <Alert variant="success" title={`Booking Reference: ${createdBooking.bookingRef}`}>
           {createdBooking.status === "PAID"
-            ? `Payment recorded (${createdBooking.paymentRef ?? "counter"}).`
-            : createdBooking.holdExpiresAt
-              ? `Reserved on a 15-minute hold until ${new Date(createdBooking.holdExpiresAt).toLocaleString("en-GB", { timeZone: "Europe/London" })} UK.`
-              : `Confirmed (${createdBooking.paymentCollectionMode === "PAY_DRIVER" ? "Pay Driver on Journey" : "Pay Online via Customer App"}) — no 15-minute expiry.`}
+            ? `Confirmed and PAID (Receipt Ref: ${createdBooking.paymentRef ?? "Counter"}). Confirmation email queued for ${createdBooking.customerName}.`
+            : `Confirmed — UNPAID (Pay Driver After Journey). No paid receipt has been generated; collect payment after the journey.`}
         </Alert>
 
         <Card title="Booking Summary">
@@ -336,9 +345,9 @@ export default function StaffBookingPage() {
               <dd className="font-semibold text-ink">{createdBooking.customerName}</dd>
             </div>
             <div>
-              <dt className="text-helper font-semibold text-ink/60 uppercase">Channel &amp; Status</dt>
+              <dt className="text-helper font-semibold text-ink/60 uppercase">Channel &amp; Payment Status</dt>
               <dd className="font-semibold text-ink">
-                {createdBooking.bookingChannel} · {createdBooking.status}
+                {createdBooking.bookingChannel} · {createdBooking.status === "PAID" ? "PAID" : "UNPAID"}
               </dd>
             </div>
             <div>
@@ -378,12 +387,52 @@ export default function StaffBookingPage() {
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <Button onClick={handleResetForAnother}>Create Another Booking</Button>
+            {createdBooking.status === "PAID" && (
+              <Button variant="secondary" onClick={() => window.print()}>
+                Print Payment Receipt
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => navigate("/customers")}>
               <Icon name="arrowLeft" size={18} />
               Back to Customer Lookup
             </Button>
           </div>
         </Card>
+
+        {createdBooking.status === "PAID" ? (
+          <Card title="Payment Receipt (Simulated)" data-testid="staff-payment-receipt">
+            <dl className="grid gap-3 text-body sm:grid-cols-2">
+              <div>
+                <dt className="text-helper font-semibold text-ink/60 uppercase">Receipt / Transaction Ref</dt>
+                <dd className="font-mono font-semibold text-ink">{createdBooking.paymentRef ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-helper font-semibold text-ink/60 uppercase">Payment Method</dt>
+                <dd className="font-semibold text-ink">
+                  {paymentMethod === "counter_cash" ? "Cash" : "QR Payment (Simulated)"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-helper font-semibold text-ink/60 uppercase">Payment Status</dt>
+                <dd className="font-semibold text-success">
+                  {paymentMethod === "counter_cash" ? "PAID (Cash)" : "PAID (Simulated QR)"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-helper font-semibold text-ink/60 uppercase">Amount Paid</dt>
+                <dd className="font-bold text-ink">{formatGbp(createdBooking.fare.totalPence)} GBP</dd>
+              </div>
+              <div>
+                <dt className="text-helper font-semibold text-ink/60 uppercase">Online Discount</dt>
+                <dd className="text-ink">£0.00 (0% staff-assisted channel)</dd>
+              </div>
+            </dl>
+          </Card>
+        ) : (
+          <Alert variant="info" title="Payment Pending — Pay Driver After Journey">
+            This booking is confirmed as UNPAID. No paid receipt is issued until payment is recorded after the journey.
+          </Alert>
+        )}
       </div>
     );
   }
@@ -636,26 +685,164 @@ export default function StaffBookingPage() {
         </Card>
 
         <Card title="4. Payment Collection Option">
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <Select
               label="Collection Mode"
               name="collectionMode"
               value={collectionMode}
               onChange={(e) => setCollectionMode(e.target.value as PaymentCollectionMode)}
             >
-              {COLLECTION_OPTIONS_BY_CHANNEL[channel].map((opt) => (
+              {PAYMENT_COLLECTION_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
               ))}
             </Select>
-            <p className="text-helper text-ink/70">
-              {collectionMode === "COUNTER_CASH" || collectionMode === "COUNTER_CARD"
-                ? "Counter settlement is recorded as paid immediately (standard staff pricing, 0% online discount)."
-                : collectionMode === "PAY_DRIVER"
-                  ? "Confirmed unpaid booking — customer pays the driver on journey. Never expires after 15 minutes."
-                  : "Confirmed unpaid booking — customer can pay online via the Customer App using standard staff pricing (0% online discount). Never expires after 15 minutes."}
-            </p>
+
+            {collectionMode === "PAY_NOW" ? (
+              <div className="flex flex-col gap-4 rounded-lg border border-line bg-slate-50/70 p-4">
+                <p className="text-helper font-semibold text-ink">
+                  Select Immediate Payment Method (0% online discount)
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Immediate payment method">
+                  <button
+                    type="button"
+                    data-testid="pay-now-cash-card"
+                    onClick={() => {
+                      setPaymentMethod("counter_cash");
+                      setQrOutcome("approve");
+                    }}
+                    className={`flex items-start gap-3 rounded-lg border p-3.5 text-left transition ${
+                      paymentMethod === "counter_cash"
+                        ? "border-brand bg-white ring-2 ring-brand/20"
+                        : "border-line bg-white hover:border-ink/30"
+                    }`}
+                  >
+                    <span className="mt-0.5 rounded-md bg-slate-100 p-2 text-ink">
+                      <Icon name="banknote" size={18} />
+                    </span>
+                    <div>
+                      <p className="text-body font-semibold text-ink">Cash</p>
+                      <p className="text-helper text-ink/70">Record cash received by staff at booking time.</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="pay-now-qr-card"
+                    onClick={() => {
+                      setPaymentMethod("qr_simulated");
+                      setCashConfirmed(false);
+                    }}
+                    className={`flex items-start gap-3 rounded-lg border p-3.5 text-left transition ${
+                      paymentMethod === "qr_simulated"
+                        ? "border-brand bg-white ring-2 ring-brand/20"
+                        : "border-line bg-white hover:border-ink/30"
+                    }`}
+                  >
+                    <span className="mt-0.5 rounded-md bg-slate-100 p-2 text-ink">
+                      <Icon name="qrCode" size={18} />
+                    </span>
+                    <div>
+                      <p className="text-body font-semibold text-ink">QR Payment (Simulated)</p>
+                      <p className="text-helper text-ink/70">Demonstration QR scan without card entry.</p>
+                    </div>
+                  </button>
+                </div>
+
+                {paymentMethod === "counter_cash" ? (
+                  <label className="flex items-center gap-2.5 rounded-md border border-line bg-white px-3.5 py-3 text-body text-ink">
+                    <input
+                      type="checkbox"
+                      data-testid="cash-received-checkbox"
+                      checked={cashConfirmed}
+                      onChange={(e) => setCashConfirmed(e.target.checked)}
+                    />
+                    <span>
+                      Confirm cash payment of <strong>{formatGbp(activeQuote.totalPence)}</strong> has been received
+                    </span>
+                  </label>
+                ) : (
+                  <div
+                    data-testid="simulated-qr-panel"
+                    className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-accent-fill px-2.5 py-0.5 text-helper font-semibold text-ink">
+                        Demonstration Payment — Simulated QR
+                      </span>
+                      <span className="text-body font-bold text-ink">{formatGbp(activeQuote.totalPence)} GBP</span>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-3 rounded-md border border-dashed border-line bg-slate-50 p-4 sm:flex-row">
+                      <svg
+                        width="88"
+                        height="88"
+                        viewBox="0 0 88 88"
+                        aria-label="Simulated demonstration QR code"
+                        className="shrink-0 rounded border border-line bg-white p-1.5 text-ink"
+                      >
+                        <rect x="6" y="6" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="4" />
+                        <rect x="13" y="13" width="8" height="8" fill="currentColor" />
+                        <rect x="60" y="6" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="4" />
+                        <rect x="67" y="13" width="8" height="8" fill="currentColor" />
+                        <rect x="6" y="60" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="4" />
+                        <rect x="13" y="67" width="8" height="8" fill="currentColor" />
+                        <rect x="36" y="10" width="6" height="6" fill="currentColor" />
+                        <rect x="46" y="10" width="6" height="6" fill="currentColor" />
+                        <rect x="36" y="22" width="16" height="6" fill="currentColor" />
+                        <rect x="10" y="36" width="14" height="6" fill="currentColor" />
+                        <rect x="32" y="36" width="10" height="10" fill="currentColor" />
+                        <rect x="48" y="36" width="14" height="6" fill="currentColor" />
+                        <rect x="70" y="36" width="10" height="10" fill="currentColor" />
+                        <rect x="36" y="54" width="8" height="14" fill="currentColor" />
+                        <rect x="52" y="52" width="10" height="10" fill="currentColor" />
+                        <rect x="68" y="54" width="12" height="8" fill="currentColor" />
+                        <rect x="52" y="70" width="26" height="8" fill="currentColor" />
+                      </svg>
+                      <div className="flex flex-col gap-1 text-helper text-ink/80">
+                        <p className="font-semibold text-ink">Simulated PrivateHire Cars QR Checkout</p>
+                        <p>
+                          For demonstration only. No real bank QR code is generated and no real money is transferred.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-4 text-body text-ink">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="qrOutcome"
+                          value="approve"
+                          checked={qrOutcome === "approve"}
+                          onChange={() => setQrOutcome("approve")}
+                        />
+                        <span>Simulate Successful QR Payment</span>
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="qrOutcome"
+                          value="decline"
+                          checked={qrOutcome === "decline"}
+                          onChange={() => setQrOutcome("decline")}
+                        />
+                        <span>Simulate Failed / Cancelled QR Payment</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-helper text-ink/70">
+                  Simulated staff payment boundary: booking is marked PAID and a receipt is generated only after payment confirmation succeeds.
+                </p>
+              </div>
+            ) : (
+              <p className="text-helper text-ink/70">
+                Booking is confirmed without immediate payment (status: UNPAID). Customer pays the driver after the journey, and no paid receipt is generated until payment is recorded.
+              </p>
+            )}
           </div>
         </Card>
 
@@ -674,9 +861,9 @@ export default function StaffBookingPage() {
             loading={submitting}
             loadingText="Creating booking…"
           >
-            {collectionMode === "COUNTER_CASH" || collectionMode === "COUNTER_CARD"
-              ? `Create Booking & Record Payment (${formatGbp(activeQuote.totalPence)})`
-              : `Create Confirmed Booking (${formatGbp(activeQuote.totalPence)})`}
+            {collectionMode === "PAY_NOW"
+              ? `Create Booking & Confirm Payment (${formatGbp(activeQuote.totalPence)})`
+              : `Create Confirmed Booking (Unpaid — ${formatGbp(activeQuote.totalPence)})`}
           </Button>
         </div>
       </form>
