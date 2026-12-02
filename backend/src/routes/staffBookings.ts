@@ -11,7 +11,6 @@ import {
   recordStaffBookingPayment,
   sendDriverArrivalNotification,
 } from "../services/staffBookingService.js";
-import { parseInput } from "../validation/auth.js";
 
 export const staffBookingsRouter = Router();
 staffBookingsRouter.use(requireStaff);
@@ -42,7 +41,17 @@ staffBookingsRouter.post("/", async (req, res) => {
       });
     }
   }
-  const body = parseInput(CreateStaffBookingBody, req.body);
+  // Keep staff-booking field guidance from the schema (for example capacity).
+  const parsed = CreateStaffBookingBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    const fields: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const field = String(issue.path[0] ?? "body");
+      fields[field] ??= issue.message;
+    }
+    throw validationError(fields);
+  }
+  const body = parsed.data;
   const { booking, created } = await createStaffBooking(
     res.locals.staffId!,
     res.locals.sessionIssuedAt!,
