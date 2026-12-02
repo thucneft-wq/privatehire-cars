@@ -82,7 +82,7 @@ CREATE TABLE bookings (
   notify_phone        VARCHAR(30)  NULL,
   notification_method ENUM('EMAIL','SMS') NULL,
   notify_email        VARCHAR(254) NULL,
-  email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','PENDING') NULL,
+  email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','REDIRECTED_TEST_MODE','PENDING') NULL,
   email_confirmation_provider VARCHAR(20) NULL,
   sms_arrival_status  ENUM('SCHEDULED_SIMULATED','NOT_SELECTED') NULL,
   driver_arrival_notified_at DATETIME NULL,            -- UTC timestamp when staff triggered simulated driver arrival SMS

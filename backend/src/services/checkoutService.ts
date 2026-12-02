@@ -23,7 +23,7 @@ import type { PayBookingBody } from "../validation/checkout.js";
 import { isReservedTestEmail } from "./emailVerificationService.js";
 import { toBooking, type Booking } from "./customerEnquiryService.js";
 
-export type EmailConfirmationStatus = "SENT" | "FAILED" | "SKIPPED_TEST_DOMAIN" | "PENDING";
+export type EmailConfirmationStatus = "SENT" | "FAILED" | "SKIPPED_TEST_DOMAIN" | "REDIRECTED_TEST_MODE" | "PENDING";
 export type SmsArrivalStatus = "SCHEDULED_SIMULATED" | "NOT_SELECTED";
 
 export interface AssignedVehicleSummary {
@@ -170,7 +170,7 @@ export const ensureBookingPaymentColumns = () =>
         ADD COLUMN notify_phone VARCHAR(30) NULL,
         ADD COLUMN notification_method ENUM('EMAIL','SMS') NULL,
         ADD COLUMN notify_email VARCHAR(254) NULL,
-        ADD COLUMN email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','PENDING') NULL,
+        ADD COLUMN email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','REDIRECTED_TEST_MODE','PENDING') NULL,
         ADD COLUMN sms_arrival_status ENUM('SCHEDULED_SIMULATED','NOT_SELECTED') NULL,
         ADD COLUMN payment_method VARCHAR(30) NULL,
         ADD COLUMN payment_card_last4 CHAR(4) NULL,
@@ -192,7 +192,7 @@ export const ensureBookingPaymentColumns = () =>
         await pool.query(`ALTER TABLE bookings
           ADD COLUMN notification_method ENUM('EMAIL','SMS') NULL AFTER notify_phone,
           ADD COLUMN notify_email VARCHAR(254) NULL AFTER notification_method,
-          ADD COLUMN email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','PENDING') NULL AFTER notify_email,
+          ADD COLUMN email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','REDIRECTED_TEST_MODE','PENDING') NULL AFTER notify_email,
           ADD COLUMN sms_arrival_status ENUM('SCHEDULED_SIMULATED','NOT_SELECTED') NULL AFTER email_confirmation_status`);
       }
       const [holdRows] = await pool.query<RowDataPacket[]>(
@@ -237,6 +237,14 @@ export const ensureBookingPaymentColumns = () =>
       const [arrRows] = await pool.query<RowDataPacket[]>(
         "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bookings' AND COLUMN_NAME = 'driver_arrival_notified_at'",
       );
+      const [enumRows] = await pool.query<RowDataPacket[]>(
+        "SELECT COLUMN_TYPE AS ct FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bookings' AND COLUMN_NAME = 'email_confirmation_status'",
+      );
+      if (enumRows[0]?.ct && !String(enumRows[0].ct).includes("REDIRECTED_TEST_MODE")) {
+        await pool.query(
+          "ALTER TABLE bookings MODIFY COLUMN email_confirmation_status ENUM('SENT','FAILED','SKIPPED_TEST_DOMAIN','REDIRECTED_TEST_MODE','PENDING') NULL",
+        );
+      }
       if (Number(arrRows[0].n) === 0) {
         await pool.query(`ALTER TABLE bookings
           ADD COLUMN driver_arrival_notified_at DATETIME NULL AFTER sms_arrival_status,
@@ -461,7 +469,12 @@ async function sendConfirmation(
     enquiryCode: "Booking confirmation",
   });
   if (!result.ok) console.warn(`[checkout] confirmation email to ${targetEmail} failed: ${result.error}`);
-  return { emailSent: result.ok, emailStatus: result.ok ? "SENT" : "FAILED", emailProvider: emailSettings.provider };
+  const emailStatus: EmailConfirmationStatus = !result.ok
+    ? "FAILED"
+    : result.redirected
+      ? "REDIRECTED_TEST_MODE"
+      : "SENT";
+  return { emailSent: result.ok && !result.redirected, emailStatus, emailProvider: emailSettings.provider };
 }
 
 // "Pay" for a saved trip. Idempotent: paying an already-paid booking returns it unchanged.

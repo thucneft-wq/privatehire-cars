@@ -189,7 +189,7 @@ export interface CheckoutBooking extends Booking {
   notificationMethod?: NotificationMethod | null;
   notifyPhone: string | null;
   notifyEmail?: string | null;
-  emailConfirmationStatus?: "SENT" | "FAILED" | "SKIPPED_TEST_DOMAIN" | "PENDING" | null;
+  emailConfirmationStatus?: "SENT" | "FAILED" | "SKIPPED_TEST_DOMAIN" | "REDIRECTED_TEST_MODE" | "PENDING" | null;
   emailConfirmationProvider?: string | null;
   smsArrivalStatus?: "SCHEDULED_SIMULATED" | "NOT_SELECTED" | null;
   paymentMethod?: PaymentMethod | null;

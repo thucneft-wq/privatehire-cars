@@ -24,9 +24,10 @@ const EnvSchema = z.object({
   CALLER_OTP_SIMULATION: z.enum(["true", "false"]).default("false"),
 
   EMAIL_PROVIDER: z.enum(["MOCK", "EMAILJS", "SMTP"]).default("MOCK"),
-  EMAIL_TEST_MODE: z.enum(["true", "false"]).default("true"),
+  EMAIL_TEST_MODE: z.enum(["true", "false"]).default("false"),
   EMAIL_TEST_RECIPIENT: z.string().trim().default(""),
   EMAIL_REPLY_TO: z.string().trim().default("support@privatehire.test"),
+  EMAIL_FROM_NAME: z.string().trim().default("PrivateHire Cars"),
   EMAILJS_SERVICE_ID: z.string().trim().default(""),
   EMAILJS_TEMPLATE_ID: z.string().trim().default(""),
   EMAILJS_PUBLIC_KEY: z.string().trim().default(""),
@@ -98,6 +99,7 @@ function loadConfig() {
       testMode,
       testRecipient: testMode ? env.EMAIL_TEST_RECIPIENT : null,
       replyTo: env.EMAIL_REPLY_TO,
+      fromName: env.EMAIL_FROM_NAME || "PrivateHire Cars",
       emailjs: {
         serviceId: env.EMAILJS_SERVICE_ID,
         templateId: env.EMAILJS_TEMPLATE_ID,
@@ -111,6 +113,7 @@ function loadConfig() {
         user: env.SMTP_USER,
         pass: env.SMTP_PASS,
         from: env.SMTP_FROM || env.SMTP_USER,
+        fromName: env.EMAIL_FROM_NAME || "PrivateHire Cars",
       },
       mockFail: env.MOCK_EMAIL_FAIL,
     },

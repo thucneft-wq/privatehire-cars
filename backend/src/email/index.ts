@@ -55,7 +55,9 @@ export interface OutgoingEmail {
 }
 
 // Sends one email (with a hard timeout). Resolves with an error message on failure instead of throwing.
-export async function sendEmail(email: OutgoingEmail): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function sendEmail(
+  email: OutgoingEmail,
+): Promise<{ ok: true; deliveredTo: string; redirected: boolean } | { ok: false; error: string }> {
   const redirect = emailSettings.testMode && !email.bypassTestMode;
   const msg: EmailMessage = {
     to: redirect ? deliveryAddressFor(email.customerEmail) : email.customerEmail,
@@ -82,7 +84,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<{ ok: true } | { 
   });
   try {
     await Promise.race([provider.send(msg), timeout]);
-    return { ok: true };
+    return { ok: true, deliveredTo: msg.to, redirected: redirect };
   } catch (err) {
     return { ok: false, error: describeError(err) };
   } finally {

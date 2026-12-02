@@ -32,7 +32,14 @@ export function StatusBadge({ status }: { status: EnquiryStatus }) {
   );
 }
 
-export function SendBadge({ status, simulated }: { status: SendStatus; simulated?: boolean }) {
+export function SendBadge({ status, simulated, redirected }: { status: SendStatus; simulated?: boolean; redirected?: boolean }) {
+  if (status === "SENT" && redirected) {
+    return (
+      <span className={cn(base, "border border-brand bg-accent-fill text-ink")}>
+        Redirected (Test Mode)
+      </span>
+    );
+  }
   if (status === "SENT") {
     return (
       <span className={cn(base, "border border-success bg-success-fill text-ink")}>

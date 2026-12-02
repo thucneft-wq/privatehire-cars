@@ -73,7 +73,8 @@ Fill the ignored `backend/.env` locally. Never commit the populated file or cred
 | `SESSION_HOURS` | Session lifetime |
 | `CALLER_OTP_SIMULATION` | Enables the explicitly simulated staff caller OTP for local demonstrations |
 | `EMAIL_PROVIDER` | `MOCK` for automated tests; `SMTP` or `EMAILJS` for configured delivery |
-| `EMAIL_TEST_MODE`, `EMAIL_TEST_RECIPIENT` | Redirect ordinary real email to an authorised test inbox |
+| `EMAIL_TEST_MODE`, `EMAIL_TEST_RECIPIENT` | Opt-in redirect (`false` by default) to an authorised test inbox |
+| `EMAIL_FROM_NAME` | Branded SMTP sender display name (defaults to `PrivateHire Cars`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP settings, only in the local environment |
 
 Generate your own JWT secret locally; do not copy a secret from someone else's environment:
@@ -173,6 +174,24 @@ The maintained `backend/scripts/live-*.ts` suites are **destructive fixture test
 - Customer cancellation, separate driver/vehicle ratings, popularity/loyalty analytics and personalised offer issuance/redemption entitlements remain deferred.
 - Mandatory registration email OTP remains an open PO requirements decision against the original no-activation criterion. Technical release verification does not constitute formal PO acceptance or complete coursework compliance.
 - TASK 12L's documented academic release verdict is **READY WITH DOCUMENTED LIMITATIONS**; private coursework reports, raw QA evidence, live credentials and database data are kept outside this repository's release tree.
+
+### Post-Sprint 3 Release Update (2026-12-02)
+
+Following the previous release commit (`0867876fa9be7352a3fd6c587d6bf1d2fccec9e3`), a post-Sprint 3 email routing and sender-branding fix was applied on `2026-12-02` (without altering the officially closed Sprint 3 outcome):
+
+- **Defect & Root Cause**: `EMAIL_TEST_MODE` defaulted to `"true"` in `backend/src/config.ts` (and was set to `true` in local `backend/.env`), causing non-OTP emails (booking confirmations, payment receipts, staff-assisted booking notifications, and enquiry responses) to redirect to `EMAIL_TEST_RECIPIENT`, while `checkoutService.ts` still persisted `email_confirmation_status = 'SENT'`. Outgoing SMTP messages also used the bare `SMTP_USER` address without a branded display name.
+- **Corrective Actions**:
+  - Defaulted `EMAIL_TEST_MODE` to `"false"` in `backend/src/config.ts` and `backend/.env.example`.
+  - Added `REDIRECTED_TEST_MODE` status in `backend/src/services/checkoutService.ts`, `backend/sql/001_schema.sql`, `app/src/services/support.ts`, `app/src/pages/checkout/PaymentSuccessPage.tsx`, `web/src/components/ui/Badge.tsx`, and `web/src/features/enquiries/ResponseHistory.tsx` so redirected test emails never display `SENT`.
+  - Added `EMAIL_FROM_NAME` (default `"PrivateHire Cars"`) in `backend/src/config.ts`, `backend/.env.example`, and `backend/src/email/SmtpEmailProvider.ts` so Nodemailer sends `From: PrivateHire Cars <sender>`.
+  - Added parameterised regression scripts in `backend/scripts/` (`verify-email-routing.ts`, `verify-test-mode-redirect.ts`, `verify-redirect-status.ts`, `verify-real-smtp.ts`, `verify-smtp-branding.ts`), requiring `ALLOW_LIVE_SMTP_TEST=true` for live SMTP sends.
+- **Verification**:
+  - Backend `tsc --noEmit`, Customer App `vite build`, and Staff Web `vite build` passed on `2026-12-02`.
+  - Two-customer recipient isolation (`verify-email-routing.ts`), test-mode redirection (`verify-test-mode-redirect.ts`), and `REDIRECTED_TEST_MODE` status (`verify-redirect-status.ts`) passed under `EMAIL_PROVIDER=MOCK`.
+  - Live SMTP delivery to an authorised test customer address distinct from the SMTP sender (`verify-real-smtp.ts`) and RFC 5322 `From: PrivateHire Cars <...>` header verification (`verify-smtp-branding.ts`) passed, and the user confirmed real email delivery.
+  - Database compatibility: `backend/sql/001_schema.sql` supports fresh installations and `ensureCheckoutColumns()` upgrades existing `bookings.email_confirmation_status` columns additively without resetting data.
+  - Security: `backend/.env` remains git-ignored, `backend/.env.example` contains only safe placeholders, and no credentials or customer records are committed.
+  - Remaining limitations: Gmail/EmailJS UI rendering depends on external mail providers/dashboard settings; automated `MOCK` tests do not verify external inbox placement.
 
 ## Contributors and attribution
 

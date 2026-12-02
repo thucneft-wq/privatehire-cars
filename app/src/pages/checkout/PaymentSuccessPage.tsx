@@ -70,8 +70,10 @@ export default function PaymentSuccessPage() {
         : emailProvider === "SMTP" || emailProvider === "EMAILJS"
           ? { tone: "green" as const, label: "SENT" }
           : { tone: "blue" as const, label: "SENT (LEGACY)" }
-      : emailStatus === "SKIPPED_TEST_DOMAIN"
-        ? { tone: "blue" as const, label: "SKIPPED (TEST DOMAIN)" }
+      : emailStatus === "REDIRECTED_TEST_MODE"
+        ? { tone: "blue" as const, label: "REDIRECTED (TEST MODE)" }
+        : emailStatus === "SKIPPED_TEST_DOMAIN"
+          ? { tone: "blue" as const, label: "SKIPPED (TEST DOMAIN)" }
         : emailStatus === "FAILED"
           ? { tone: "red" as const, label: "FAILED" }
           : { tone: "blue" as const, label: "PENDING" };
@@ -133,6 +135,11 @@ export default function PaymentSuccessPage() {
               </span>
               <Chip tone={emailChip.tone}>{emailChip.label}</Chip>
             </div>
+            {emailStatus === "SENT" && (emailProvider === "SMTP" || emailProvider === "EMAILJS") && (
+              <p className="px-1 text-[11.5px] text-[#475569]">
+                Message accepted by SMTP for delivery to the intended customer recipient.
+              </p>
+            )}
             <div data-testid="sms-arrival-row" className="flex items-center justify-between gap-2 rounded-lg bg-[#f8fafc] px-3 py-2.5 text-[13px]">
               <span className="flex items-center gap-2 text-[#334155]">
                 <Icon name="message" size={14} />{" "}

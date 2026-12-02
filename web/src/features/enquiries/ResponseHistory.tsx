@@ -62,7 +62,7 @@ export function ResponseHistory({ responses, retryingId, onRetry }: ResponseHist
                   <h3 id={`response-subject-${r.id}`} className="text-body font-bold break-words text-ink">
                     {r.subject}
                   </h3>
-                  <SendBadge status={r.sendStatus} simulated={r.provider === "MOCK"} />
+                  <SendBadge status={r.sendStatus} simulated={r.provider === "MOCK"} redirected={r.testMode && r.deliveredTo !== r.intendedTo} />
                 </div>
                 <p className="text-helper text-ink">
                   {r.staff.fullName} · <time dateTime={isoDateTime(r.sentAt ?? r.createdAt)}>{formatDateTime(r.sentAt ?? r.createdAt)}</time>

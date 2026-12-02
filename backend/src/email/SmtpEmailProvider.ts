@@ -8,6 +8,7 @@ export interface SmtpConfig {
   user: string;
   pass: string;
   from: string;
+  fromName?: string;
 }
 
 export class SmtpEmailProvider implements EmailProvider {
@@ -33,8 +34,15 @@ export class SmtpEmailProvider implements EmailProvider {
   }
 
   async send(msg: EmailMessage): Promise<void> {
+    const rawFrom = this.cfg.from || this.cfg.user;
+    const angleMatch = rawFrom.match(/<([^>]+)>/);
+    const address = (angleMatch ? angleMatch[1] : rawFrom).trim();
+    const from = this.cfg.fromName
+      ? { name: this.cfg.fromName, address }
+      : rawFrom;
+
     await this.transporter.sendMail({
-      from: this.cfg.from || this.cfg.user,
+      from,
       to: msg.to,
       replyTo: msg.replyTo,
       subject: msg.subject,
